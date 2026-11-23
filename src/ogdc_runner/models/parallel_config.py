@@ -38,7 +38,7 @@ class ExecutionFunction(OgdcBaseModel):
         exclude=True,
     )
 
-    def model_post_init(self, __context: Any) -> None:
+    def model_post_init(self, _context: Any, /) -> None:
         """Validate that exactly one execution type is specified.
 
         Raises:
