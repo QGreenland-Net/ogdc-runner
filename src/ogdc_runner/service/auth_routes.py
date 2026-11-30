@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import shutil
 from typing import cast
 
 import pydantic
@@ -53,25 +52,25 @@ class OrderSubmitResponse(pydantic.BaseModel):
     order_id: str
 
 
-def _submit_recipe_and_clean(
+def _submit_recipe(
     recipe_path: str,
     overwrite: bool,
     order_id: OrderId,
 ) -> None:
     """Submits the given recipe for execution and then cleans up the staged recipe."""
-    staged_recipe_dir = stage_ogdc_recipe(recipe_path)
     try:
-        submit_ogdc_recipe(
-            recipe_dir=staged_recipe_dir,
-            overwrite=overwrite,
-            order_id=order_id,
-        )
-        with get_db_session() as session:
-            update_order_status(
+        with stage_ogdc_recipe(recipe_path) as staged_recipe_dir:
+            submit_ogdc_recipe(
+                recipe_dir=staged_recipe_dir,
+                overwrite=overwrite,
                 order_id=order_id,
-                order_status=OrderStatus.RUNNING,
-                session=session,
             )
+            with get_db_session() as session:
+                update_order_status(
+                    order_id=order_id,
+                    order_status=OrderStatus.RUNNING,
+                    session=session,
+                )
     except Exception as e:
         # Get the order record and update it with "Failed" status.
         with get_db_session() as session:
@@ -81,9 +80,6 @@ def _submit_recipe_and_clean(
                 session=session,
             )
         raise e
-    finally:
-        # Always cleanup the staged recipe directory
-        shutil.rmtree(staged_recipe_dir)
 
 
 @orders_router.post(
@@ -104,19 +100,18 @@ def create_new_order(
         order_id = create_order(session=session)
         # Background task to run the recipe submission logic.
         background_tasks.add_task(
-            _submit_recipe_and_clean,
+            _submit_recipe,
             recipe_path=payload.recipe_path,
             overwrite=payload.overwrite,
             order_id=order_id,
         )
-
         # return a generic success message immediately
         return OrderSubmitResponse(
             message="Recipe submission accepted.",
             order_id=order_id,
         )
+
     except Exception as e:
-        # TODO: try to update the db here if the id was added??
         raise HTTPException(
             status_code=500,
             detail=f"Failed to initiate submission: {e}.",
