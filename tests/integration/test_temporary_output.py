@@ -7,6 +7,7 @@ from pathlib import Path
 from ogdc_runner.__main__ import Config, _download_output_for_order
 from ogdc_runner.api import submit_ogdc_recipe
 from ogdc_runner.argo import wait_for_workflow_completion
+from ogdc_runner.recipe import get_recipe_config
 
 
 def test_temporary_output_recipe(
@@ -33,7 +34,7 @@ def test_temporary_output_recipe(
     # run are overwritten. This is not ideal. Tests that create data should
     # cleanup after themselves.
     workflow_name = submit_ogdc_recipe(
-        recipe_dir=test_temp_output_recipe_directory,
+        recipe_config=get_recipe_config(test_temp_output_recipe_directory),
         overwrite=True,
         order_id=test_order_id,
     )

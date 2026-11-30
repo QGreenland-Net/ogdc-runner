@@ -15,7 +15,7 @@ from ogdc_runner.api import submit_ogdc_recipe
 from ogdc_runner.argo import get_recipe_workflows_for_order
 from ogdc_runner.exceptions import OgdcOutputDataRetrievalError
 from ogdc_runner.publish import get_temporary_output_data_url
-from ogdc_runner.recipe import stage_ogdc_recipe
+from ogdc_runner.recipe import get_recipe_config, stage_ogdc_recipe
 from ogdc_runner.service.auth import auth_client
 from ogdc_runner.service.db import SessionDependency, get_db_session
 from ogdc_runner.service.orders import (
@@ -23,6 +23,7 @@ from ogdc_runner.service.orders import (
     OrderStatus,
     create_order,
     get_order_status,
+    update_order_recipe_config,
     update_order_status,
 )
 
@@ -60,11 +61,21 @@ def _submit_recipe(
     """Submits the given recipe for execution and then cleans up the staged recipe."""
     try:
         with stage_ogdc_recipe(recipe_path) as staged_recipe_dir:
+            # Get the recipe configuration
+            recipe_config = get_recipe_config(staged_recipe_dir)
+            # update the database with recipe_id and output type
+            with get_db_session() as session:
+                update_order_recipe_config(
+                    session=session, order_id=order_id, recipe_config=recipe_config
+                )
+
+            # Submit the recipe.
             submit_ogdc_recipe(
-                recipe_dir=staged_recipe_dir,
+                recipe_config=recipe_config,
                 overwrite=overwrite,
                 order_id=order_id,
             )
+            # Update the order with "RUNNING" status.
             with get_db_session() as session:
                 update_order_status(
                     order_id=order_id,
@@ -97,7 +108,10 @@ def create_new_order(
     Requires a valid auth token and scope.
     """
     try:
-        order_id = create_order(session=session)
+        order_id = create_order(
+            session=session,
+            recipe_location=payload.recipe_path,
+        )
         # Background task to run the recipe submission logic.
         background_tasks.add_task(
             _submit_recipe,

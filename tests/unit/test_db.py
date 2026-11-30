@@ -29,7 +29,10 @@ def session():
 
 
 def test_create_order_and_update_order_status(session):
-    order_id = create_order(session=session)
+    order_id = create_order(
+        session=session,
+        recipe_location="/test/location",
+    )
 
     assert (
         update_order_status(
@@ -43,7 +46,13 @@ def test_create_order_and_update_order_status(session):
 
 def _create_order_with_status(session: Session, order_status: OrderStatus) -> OrderId:
     order_id = "test-order-id"
-    session.add(Order(id=order_id, status=order_status))
+    session.add(
+        Order(
+            id=order_id,
+            status=order_status,
+            recipe_location="/test/location",
+        )
+    )
     session.commit()
     order_id = cast(OrderId, order_id)
     return order_id
@@ -117,7 +126,7 @@ def test_update_order_status_same_status_is_idempotent(session):
 
 
 def test__get_order(session):
-    order_id = create_order(session=session)
+    order_id = create_order(session=session, recipe_location="/test/location")
 
     order_record = _get_order(session=session, order_id=order_id)
 

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ogdc_runner.exceptions import OgdcDataAlreadyPublished
+from ogdc_runner.models.recipe_config import RecipeConfig
 from ogdc_runner.publish import data_already_published
-from ogdc_runner.recipe import get_recipe_config
 from ogdc_runner.service.orders import OrderId
 from ogdc_runner.workflow.shell import make_and_submit_shell_workflow
 from ogdc_runner.workflow.viz_workflow import make_and_submit_viz_workflow
@@ -14,7 +12,7 @@ from ogdc_runner.workflow.viz_workflow import make_and_submit_viz_workflow
 
 def submit_ogdc_recipe(
     *,
-    recipe_dir: Path,
+    recipe_config: RecipeConfig,
     overwrite: bool,
     order_id: OrderId,
 ) -> str:
@@ -27,9 +25,6 @@ def submit_ogdc_recipe(
 
     Returns the name of the OGDC recipe submitted to Argo.
     """
-    # Get the recipe configuration
-    recipe_config = get_recipe_config(recipe_dir)
-
     # Check if the user-submitted workflow has already been published
     if data_already_published(
         recipe_config=recipe_config,

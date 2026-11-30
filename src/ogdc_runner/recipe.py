@@ -57,7 +57,9 @@ def clone_recipes_repo(repo_url: str, ref: str = "main") -> Generator[Path]:
 
 
 def get_recipe_config(
-    recipe_directory: Path, *, check_urls: bool = False
+    recipe_directory: Path,
+    *,
+    check_urls: bool = False,
 ) -> RecipeConfig:
     """Extract config from a recipe configuration file (meta.yml).
 
