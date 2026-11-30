@@ -8,6 +8,8 @@ from typing import NewType, Self, cast
 from loguru import logger
 from sqlmodel import Field, Session, SQLModel, col, select, update
 
+from ogdc_runner.exceptions import OgdcOrderNotFound
+
 
 class OrderStatus(enum.StrEnum):
     SUBMITTED = "Submitted"
@@ -58,8 +60,7 @@ class Order(SQLModel, table=True):
 def _get_order(*, session: Session, order_id: str) -> Order:
     order_record = session.get(Order, order_id)
     if not order_record:
-        # TODO: better error.
-        raise RuntimeError(f"Order with {order_id=} not found.")
+        raise OgdcOrderNotFound(f"Order with {order_id=} not found.")
 
     return order_record
 

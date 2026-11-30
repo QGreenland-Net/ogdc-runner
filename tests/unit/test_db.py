@@ -5,11 +5,13 @@ from typing import cast
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
+from ogdc_runner.exceptions import OgdcOrderNotFound
 from ogdc_runner.service.orders import (
     ALLOWED_STATUS_TRANSITIONS,
     Order,
     OrderId,
     OrderStatus,
+    _get_order,
     create_order,
     get_order_status,
     update_order_status,
@@ -112,3 +114,15 @@ def test_update_order_status_same_status_is_idempotent(session):
     )
 
     assert get_order_status(session=session, order_id=order_id) == shared_status
+
+
+def test__get_order(session):
+    order_id = create_order(session=session)
+
+    order_record = _get_order(session=session, order_id=order_id)
+
+    assert order_record.id == order_id
+
+    # Test that an appropriate error is raised when an order does not exist.
+    with pytest.raises(OgdcOrderNotFound):
+        _get_order(session=session, order_id="does_not_exist")
