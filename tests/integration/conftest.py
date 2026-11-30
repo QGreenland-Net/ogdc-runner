@@ -55,7 +55,10 @@ def test_order_id(
     set_envvars,  # noqa: ARG001
 ) -> Generator[OrderId]:
     with get_db_session() as session:
-        order_id = create_order(session=session)
+        order_id = create_order(
+            session=session,
+            recipe_location="/test/location",
+        )
 
     yield order_id
 
