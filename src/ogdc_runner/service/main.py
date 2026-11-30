@@ -52,7 +52,7 @@ app.add_middleware(
     SessionMiddleware, secret_key=os.getenv("OGDC_SECRET_KEY", os.urandom(32).hex())
 )
 
-app.include_router(auth_routes.router)
+app.include_router(auth_routes.orders_router)
 # Signed-link downloads: served at the public `/storage/...` path, outside of
 # the authenticated routes (the signed link is the capability).
 app.include_router(storage_routes.router, prefix="/storage")

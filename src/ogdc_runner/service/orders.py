@@ -47,13 +47,6 @@ ALLOWED_STATUS_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 }
 
 
-# TODO: is "order" the right word here? Use of "Workflow" maybe should be
-# constrained to argo specifically? And a recipe submitted to the OGDC would be
-# an "order" (or some other phrase) that executes 1 or more argo workflows.
-# This would require an update to our API routes (instead of POST/GET from
-# `/workflows/`, it would be e.g., `/orders/`. We could still expose endpoints
-# for getting status of individudal argo workflows, but that becomes less
-# important under this change.
 class Order(SQLModel, table=True):
     id: str = Field(primary_key=True)
     timestamp: dt.datetime = Field(default_factory=lambda: dt.datetime.now(dt.UTC))

@@ -31,9 +31,9 @@ bearer_schema = HTTPBearer(auto_error=False)
 
 SCOPE_ADMIN = os.getenv("OGDC_SCOPE_ADMIN", "ogdc:admin")
 
-router = APIRouter(
-    prefix="/workflows",
-    tags=["workflows"],
+orders_router = APIRouter(
+    prefix="/orders",
+    tags=["orders"],
     # Require that all routes in this module be authenticated via an access
     # token with appropriate scopes
     dependencies=[
@@ -43,12 +43,12 @@ router = APIRouter(
 )
 
 
-class WorkflowSubmitRequest(pydantic.BaseModel):
+class OrderSubmitRequest(pydantic.BaseModel):
     recipe_path: str
     overwrite: bool = False
 
 
-class WorkflowSubmitResponse(pydantic.BaseModel):
+class OrderSubmitResponse(pydantic.BaseModel):
     message: str
     order_id: str
 
@@ -86,16 +86,16 @@ def _submit_recipe_and_clean(
         shutil.rmtree(staged_recipe_dir)
 
 
-@router.post(
+@orders_router.post(
     "",
-    response_model=WorkflowSubmitResponse,
+    response_model=OrderSubmitResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_workflow(
-    payload: WorkflowSubmitRequest,
+def create_new_order(
+    payload: OrderSubmitRequest,
     background_tasks: BackgroundTasks,
     session: SessionDependency,
-) -> WorkflowSubmitResponse:
+) -> OrderSubmitResponse:
     """Submit a recipe to OGDC for execution.
 
     Requires a valid auth token and scope.
@@ -111,7 +111,7 @@ def create_workflow(
         )
 
         # return a generic success message immediately
-        return WorkflowSubmitResponse(
+        return OrderSubmitResponse(
             message="Recipe submission accepted.",
             order_id=order_id,
         )
@@ -123,38 +123,38 @@ def create_workflow(
         ) from e
 
 
-class WorkflowDetailResponse(pydantic.BaseModel):
+class OrderDetailResponse(pydantic.BaseModel):
     order_id: str
     status: OrderStatus
     timestamp: dt.datetime = pydantic.Field(default_factory=dt.datetime.now)
 
 
-@router.get(
+@orders_router.get(
     "/{order_id}",
-    response_model=WorkflowDetailResponse,
+    response_model=OrderDetailResponse,
 )
-def get_workflow(
+def get_order(
     order_id: str,
     session: SessionDependency,
-) -> WorkflowDetailResponse:
-    """Check an OGDC workflow's status."""
+) -> OrderDetailResponse:
+    """Check an OGDC order status."""
     status = get_order_status(session=session, order_id=order_id)
-    return WorkflowDetailResponse(
+    return OrderDetailResponse(
         order_id=order_id,
         status=status,
     )
 
 
-class WorkflowOutputResponse(pydantic.BaseModel):
+class OrderOutputResponse(pydantic.BaseModel):
     data_url: str
 
 
-@router.get(
+@orders_router.get(
     "/{order_id}/output",
-    response_model=WorkflowOutputResponse,
+    response_model=OrderOutputResponse,
 )
-def get_workflow_output(order_id: str) -> WorkflowOutputResponse:
-    """Get a signed `/storage` download link for the outputs of the given workflow.
+def get_order_output(order_id: str) -> OrderOutputResponse:
+    """Get a signed `/storage` download link for the outputs of the given order.
 
     The link is minted by `ogdc_runner.storage_links.build_signed_url` and
     expires after `ogdc_runner.storage_links.LINK_TTL_SECONDS` seconds (2 hours).
@@ -184,4 +184,4 @@ def get_workflow_output(order_id: str) -> WorkflowOutputResponse:
             detail=f"The requested output for {order_id} was not found: {e}.",
         ) from e
 
-    return WorkflowOutputResponse(data_url=s3_location)
+    return OrderOutputResponse(data_url=s3_location)
