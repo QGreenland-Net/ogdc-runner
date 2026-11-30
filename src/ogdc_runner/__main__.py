@@ -129,14 +129,14 @@ def _check_ogdc_api_error(response: requests.Response) -> None:
         raise OgdcServiceApiError(err_msg)
 
 
-def _get_workflow_status(config: Config, order_id: str) -> str:
-    """Get the given workflow's status as a string."""
+def _get_order_status(config: Config, order_id: str) -> str:
+    """Get the given order's status as a string."""
     headers = {}
     if config.access_mode != ACCESS_MODE_OPEN:
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.get(
-        url=f"{config.api_url}/workflows/{order_id}",
+        url=f"{config.api_url}/orders/{order_id}",
         headers=headers,
     )
 
@@ -147,7 +147,7 @@ def _get_workflow_status(config: Config, order_id: str) -> str:
     return str(status)
 
 
-def _wait_for_workflow_completion(
+def _wait_for_order_completion(
     config: Config,
     order_id: str,
     timeout_seconds: int = 1800,  # 30 minute default
@@ -167,7 +167,7 @@ def _wait_for_workflow_completion(
             )
 
         try:
-            status = _get_workflow_status(config, order_id)
+            status = _get_order_status(config, order_id)
             consecutive_errors = 0  # reset on success
         except Exception as e:
             consecutive_errors += 1
@@ -183,12 +183,12 @@ def _wait_for_workflow_completion(
         print(f"[{timestamp}] ID: {order_id} | Status: {display_status}")
 
         if status == "Succeeded":
-            print("Workflow completed successfully.")
+            print("Order completed successfully.")
             return
 
         if status in ("Failed", "Error"):
             raise OgdcWorkflowExecutionError(
-                f"Workflow {order_id} terminated with status: {status}"
+                f"Order {order_id} terminated with status: {status}"
             )
         time.sleep(5)
 
@@ -298,7 +298,7 @@ def submit(ctx: click.Context, recipe_path: str, wait: bool, overwrite: bool) ->
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.post(
-        url=f"{config.api_url}/workflows",
+        url=f"{config.api_url}/orders",
         json={
             "recipe_path": recipe_path,
             "overwrite": overwrite,
@@ -312,21 +312,21 @@ def submit(ctx: click.Context, recipe_path: str, wait: bool, overwrite: bool) ->
     if wait:
         identifier = response.json()["order_id"]
         print("Waiting for completion...")
-        _wait_for_workflow_completion(config, identifier)
+        _wait_for_order_completion(config, identifier)
 
 
 @cli.command
 @click.argument(
-    "workflow_name",
+    "order_id",
     required=True,
     type=str,
 )
 @click.pass_context
-def check_workflow_status(ctx: click.Context, workflow_name: str) -> None:
-    """Check an argo workflow's status."""
+def check_order_status(ctx: click.Context, order_id: str) -> None:
+    """Check an order's status."""
     config = ctx.obj
-    status = _get_workflow_status(config, workflow_name)
-    print(f"Workflow {workflow_name} has status {status}.")
+    status = _get_order_status(config, order_id)
+    print(f"Order {order_id} has status {status}.")
 
 
 @cli.command
@@ -389,7 +389,7 @@ def _download_output_for_order(
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.get(
-        url=f"{config.api_url}/workflows/{order_id}/output",
+        url=f"{config.api_url}/orders/{order_id}/output",
         headers=headers,
     )
 
@@ -419,7 +419,7 @@ def _download_output_for_order(
 @click.option(
     "--output-dir",
     default=Path("./"),
-    help="Output directory to place the workflow output.",
+    help="Output directory to place the order output.",
     type=click.Path(
         writable=True, file_okay=False, dir_okay=True, resolve_path=True, path_type=Path
     ),
