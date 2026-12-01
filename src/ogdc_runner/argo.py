@@ -604,21 +604,15 @@ def OgdcRecipeWorkflow(
     status_template = _update_status_template(order_id=order_id)
     hooks = {
         **kwargs.pop("hooks", {}),
-        # TODO: I tried using the running lifecycle hook but ran into some odd
-        # behavior. I noticed that the main workflow logic got ran 3 times and
-        # that the "running" hook was also run 3 times. This seems to interact
-        # with the retry policy in some way, but it isn't clear what's causing
-        # the retries/multiple runs, even though no clear errors occur (I see
-        # status updated to "running", and pods exit successfully).
-        # Removing this and having python directly update the status appears to
-        # work fine, and I don't see any retries/duplicate run behavior.
-        # It may also be worth considering adding the "running" step as an
-        # initial phase to recipe workflows like we have a publish step at the
-        # end?
-        # "running": workflow_models.LifecycleHook(
-        #     expression='workflow.status == "Running"',
-        #     template=status_template.name,
-        # ),
+        # NOTE: use of the "running" lifecycle hook causes issues, so it is not
+        # used here to update the order status to `RUNNING`. In setting
+        # up the "running" hook to update order status, we ran into some odd
+        # behavior - the main workflow logic got ran 3 times and the
+        # "running" hook was also run 3 times. This seems to interact with the
+        # retry policy in some way, but it was not clear what was causing the
+        # retries/multiple runs, even though no clear errors occur (I see status
+        # updated to "running", and pods exit successfully).Having Python
+        # directly update the status appears to work fine.
         "exit": workflow_models.LifecycleHook(template=status_template.name),
     }
     templates = [
