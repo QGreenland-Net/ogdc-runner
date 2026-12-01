@@ -25,9 +25,10 @@ class OrderStatus(enum.StrEnum):
 
         According to
         `https://argo-workflows.readthedocs.io/en/latest/lifecyclehook/`, a
-        workflow status can have `Failed` or `Error`.
-
-        TODO: consider handling both cases separately. They mean different things!
+        workflow status can have `Failed` or `Error`. For the purposes of an
+        order, each map to `FAILED`. The user should seek additional details as
+        to why an order failed via the `status_message` attached to `Order` or
+        via inspection of the associated workflow in the Argo dashboard.
         """
         if isinstance(value, str) and value.lower() == "error":
             return cls.FAILED
