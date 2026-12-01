@@ -22,7 +22,7 @@ from ogdc_runner.service.orders import (
     OrderId,
     OrderStatus,
     create_order,
-    get_order_status,
+    get_order,
     update_order_recipe_config,
     update_order_status,
 )
@@ -89,6 +89,7 @@ def _submit_recipe(
                 order_id=order_id,
                 order_status=OrderStatus.FAILED,
                 session=session,
+                message=str(e),
             )
         raise e
 
@@ -135,6 +136,7 @@ def create_new_order(
 class OrderDetailResponse(pydantic.BaseModel):
     order_id: str
     status: OrderStatus
+    status_message: str | None = None
     timestamp: dt.datetime = pydantic.Field(default_factory=dt.datetime.now)
 
 
@@ -142,15 +144,16 @@ class OrderDetailResponse(pydantic.BaseModel):
     "/{order_id}",
     response_model=OrderDetailResponse,
 )
-def get_order(
+def get_order_details(
     order_id: str,
     session: SessionDependency,
 ) -> OrderDetailResponse:
     """Check an OGDC order status."""
-    status = get_order_status(session=session, order_id=order_id)
+    order = get_order(session=session, order_id=order_id)
     return OrderDetailResponse(
         order_id=order_id,
-        status=status,
+        status=order.status,
+        status_message=order.status_message,
     )
 
 

@@ -66,7 +66,7 @@ class Order(SQLModel, table=True):
     updated_at: dt.datetime = Field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
-def _get_order(*, session: Session, order_id: str) -> Order:
+def get_order(*, session: Session, order_id: str) -> Order:
     order_record = session.get(Order, order_id)
     if not order_record:
         raise OgdcOrderNotFound(f"Order with {order_id=} not found.")
@@ -163,7 +163,7 @@ def update_order_status(
 
 
 def get_order_status(*, session: Session, order_id: str) -> OrderStatus:
-    order_record = _get_order(session=session, order_id=order_id)
+    order_record = get_order(session=session, order_id=order_id)
 
     return order_record.status
 
@@ -175,7 +175,7 @@ def update_order_recipe_config(
     recipe_config: RecipeConfig,
 ) -> None:
     """Update the order with information from the recipe configuration."""
-    order = _get_order(session=session, order_id=order_id)
+    order = get_order(session=session, order_id=order_id)
 
     order.recipe_id = recipe_config.id
     order.output_type = recipe_config.output.type

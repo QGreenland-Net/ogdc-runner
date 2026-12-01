@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlparse
 
 import click
@@ -129,8 +130,8 @@ def _check_ogdc_api_error(response: requests.Response) -> None:
         raise OgdcServiceApiError(err_msg)
 
 
-def _get_order_status(config: Config, order_id: str) -> str:
-    """Get the given order's status as a string."""
+def _get_order_details(config: Config, order_id: str) -> dict[str, str]:
+    """Get the given order's details."""
     headers = {}
     if config.access_mode != ACCESS_MODE_OPEN:
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
@@ -142,9 +143,19 @@ def _get_order_status(config: Config, order_id: str) -> str:
 
     _check_ogdc_api_error(response)  # And here!
 
-    status = response.json()["status"]
+    response_data = response.json()
 
-    return str(status)
+    response_data = cast(dict[str, str], response_data)
+
+    return response_data
+
+
+def _order_status_messgae(order_details: dict[str, str]) -> str:
+    status_message = order_details["status"]
+    if order_details["status_message"]:
+        status_message += f" - {order_details['status_message']}"
+
+    return status_message
 
 
 def _wait_for_order_completion(
@@ -167,7 +178,7 @@ def _wait_for_order_completion(
             )
 
         try:
-            status = _get_order_status(config, order_id)
+            details = _get_order_details(config, order_id)
             consecutive_errors = 0  # reset on success
         except Exception as e:
             consecutive_errors += 1
@@ -178,6 +189,8 @@ def _wait_for_order_completion(
             time.sleep(5)
             continue
 
+        status = details["status"]
+
         timestamp = f"{dt.datetime.now():%Y-%m-%d@%H:%M:%S}"
         display_status = status if status else "Initializing..."
         print(f"[{timestamp}] ID: {order_id} | Status: {display_status}")
@@ -187,9 +200,8 @@ def _wait_for_order_completion(
             return
 
         if status in ("Failed", "Error"):
-            raise OgdcWorkflowExecutionError(
-                f"Order {order_id} terminated with status: {status}"
-            )
+            err_msg = f"Order {order_id} terminated with status: {_order_status_messgae(details)}"
+            raise OgdcWorkflowExecutionError(err_msg)
         time.sleep(5)
 
 
@@ -325,8 +337,8 @@ def submit(ctx: click.Context, recipe_path: str, wait: bool, overwrite: bool) ->
 def check_order_status(ctx: click.Context, order_id: str) -> None:
     """Check an order's status."""
     config = ctx.obj
-    status = _get_order_status(config, order_id)
-    print(f"Order {order_id} has status {status}.")
+    details = _get_order_details(config, order_id)
+    print(f"Order {order_id} has status {_order_status_messgae(details)}.")
 
 
 @cli.command

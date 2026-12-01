@@ -11,8 +11,8 @@ from ogdc_runner.service.orders import (
     Order,
     OrderId,
     OrderStatus,
-    _get_order,
     create_order,
+    get_order,
     get_order_status,
     update_order_status,
 )
@@ -128,10 +128,10 @@ def test_update_order_status_same_status_is_idempotent(session):
 def test__get_order(session):
     order_id = create_order(session=session, recipe_location="/test/location")
 
-    order_record = _get_order(session=session, order_id=order_id)
+    order_record = get_order(session=session, order_id=order_id)
 
     assert order_record.id == order_id
 
     # Test that an appropriate error is raised when an order does not exist.
     with pytest.raises(OgdcOrderNotFound):
-        _get_order(session=session, order_id="does_not_exist")
+        get_order(session=session, order_id="does_not_exist")
