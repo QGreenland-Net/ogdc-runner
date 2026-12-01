@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-from typing import cast
+from typing import Annotated, cast
 
 import pydantic
+from dataone.auth import extract_orcid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import HTTPBearer
 from loguru import logger
@@ -31,6 +32,9 @@ bearer_schema = HTTPBearer(auto_error=False)
 
 SCOPE_ADMIN = os.getenv("OGDC_SCOPE_ADMIN", "ogdc:admin")
 
+
+require_admin = auth_client.require_scope(SCOPE_ADMIN)
+
 orders_router = APIRouter(
     prefix="/orders",
     tags=["orders"],
@@ -38,7 +42,7 @@ orders_router = APIRouter(
     # token with appropriate scopes
     dependencies=[
         Depends(bearer_schema),
-        Depends(auth_client.require_scope(SCOPE_ADMIN)),
+        Depends(require_admin),
     ],
 )
 
@@ -105,6 +109,7 @@ def create_new_order(
     payload: OrderSubmitRequest,
     background_tasks: BackgroundTasks,
     session: SessionDependency,
+    claims: Annotated[dict, Depends(require_admin)],
 ) -> OrderSubmitResponse:
     """Submit a recipe to OGDC for execution.
 
@@ -114,6 +119,7 @@ def create_new_order(
         order_id = create_order(
             session=session,
             recipe_location=payload.recipe_path,
+            username=extract_orcid(claims),  # `None` in "open"-auth mode (local dev)
         )
         # Background task to run the recipe submission logic.
         background_tasks.add_task(
