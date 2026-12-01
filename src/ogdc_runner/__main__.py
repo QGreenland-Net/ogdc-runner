@@ -193,7 +193,7 @@ def _wait_for_order_completion(
 
         timestamp = f"{dt.datetime.now():%Y-%m-%d@%H:%M:%S}"
         display_status = status if status else "Initializing..."
-        print(f"[{timestamp}] ID: {order_id} | Status: {display_status}")
+        print(f"[{timestamp}] Order ID: {order_id} | Status: {display_status}")
 
         if status == "Succeeded":
             print("Order completed successfully.")
