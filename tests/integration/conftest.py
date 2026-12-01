@@ -39,12 +39,8 @@ def delete_and_do_not_archive_workflows(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def set_envvars(monkeypatch):
+    """Set envvars for integration tests assuming local deployment."""
     monkeypatch.setenv("ENVIRONMENT", "local")
-    # Required for integration tests to interact with the database
-    # TODO: these values assume the default local deployment config. Document
-    # this? Or is this a code-smell? The credentials are baked into the helm
-    # deployment, but the integration tests assume being able to interact with
-    # components that are deployed to the cluster.
     monkeypatch.setenv("OGDC_DB_HOST", "localhost")
     monkeypatch.setenv("OGDC_DB_USERNAME", "admin")
     monkeypatch.setenv("OGDC_DB_PASSWORD", "password")
