@@ -473,8 +473,16 @@ def submit_workflow(workflow: Workflow) -> str:
 
 
 def _update_status_template(order_id: str) -> Container:
-    # TODO: get release name from envvar?
-    release_name = "qgnet-ogdc"
+    """Template for updating the Order's status when Argo's Workflow exit lifecycle hook fires.
+
+    Requires access to database secrets `OGDC_DB_USERNAME` and
+    `OGDC_DB_PASSWORD` in `{release_name}-db-postgres-secrets` and
+    `OGDC_DB_HOST` in `{release_name}-ogdc-service-config` configmap.
+
+    `release_name` is obtained from the `RELEASE_NAME` envvar when
+    provided. Default is `qgnet-ogdc`.
+    """
+    release_name = os.environ.get("RELEASE_NAME", "qgnet-ogdc")
     return Container(
         name="update-order-status",
         command=[".venv/bin/python", "-m", "ogdc_runner.service.update_order_status"],
