@@ -56,8 +56,10 @@ class Order(SQLModel, table=True):
     submitted_at: dt.datetime = Field(default_factory=lambda: dt.datetime.now(dt.UTC))
     status: OrderStatus = OrderStatus.SUBMITTED
     status_message: str | None = None
-    # TODO: figure out how to get username from signed-in user.
-    # username: str
+    # Username is `None` if authentication is not performed (e.g., in local development mode)
+    # For ORCID-authenticated users, the username will be the ORCID identifier string.
+    username: str | None = None
+
     # TODO: add association with argo workflow(s) ran for this order.
 
     # Recipe execution details.
@@ -82,6 +84,7 @@ def create_order(
     *,
     session: Session,
     recipe_location: str,
+    username: str | None = None,
 ) -> OrderId:
     """Create a new Order with the "SUBMITTED" status and return it's ID."""
     order_id = str(uuid.uuid4())
@@ -90,6 +93,7 @@ def create_order(
         id=order_id,
         status=OrderStatus.SUBMITTED,
         recipe_location=recipe_location,
+        username=username,
     )
     # Register the submission
     session.add(new_order)
