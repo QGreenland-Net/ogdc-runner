@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from fastapi.testclient import TestClient
 
 from ogdc_runner import __version__
+from ogdc_runner.service import auth_routes
+from ogdc_runner.service.db import get_db_session
 from ogdc_runner.service.main import app
+from ogdc_runner.service.orders import get_order
 
 
 def test_version(mock_db):  # noqa: ARG001
@@ -11,3 +16,31 @@ def test_version(mock_db):  # noqa: ARG001
         response = client.get("/version")
         assert response.status_code == 200
         assert response.json() == {"ogdc_runner_version": __version__}
+
+
+def test_create_order_records_orcid_from_claims(
+    mock_db,  # noqa: ARG001
+    test_shell_workflow_recipe_directory,
+    monkeypatch,
+):
+    """Test that POSTing an order with a mocked auth claim correctly sets the username."""
+    claims = {"orcid": "https://orcid.org/0000-0002-5510-0055", "scope": "ogdc:admin"}
+    # Mock the logic that actually submits the recipe - we don't want to test that here.
+    monkeypatch.setattr(auth_routes, "_submit_recipe", MagicMock())
+    try:
+        app.dependency_overrides[auth_routes.require_admin] = lambda: claims
+        with TestClient(app) as client:
+            response = client.post(
+                "/orders",
+                json={"recipe_path": str(test_shell_workflow_recipe_directory)},
+                headers={"Authorization": "Bearer x"},
+            )
+            assert response.status_code == 201
+
+            # assert the saved Order.username == orcid
+            with get_db_session() as session:
+                order = get_order(session=session, order_id=response.json()["order_id"])
+                assert order.username == claims["orcid"]
+    finally:
+        # Ensure we clear the dependency overrides
+        app.dependency_overrides.clear()
