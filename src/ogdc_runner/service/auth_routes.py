@@ -66,7 +66,9 @@ def _submit_recipe(
             # update the database with recipe_id and output type
             with get_db_session() as session:
                 update_order_recipe_config(
-                    session=session, order_id=order_id, recipe_config=recipe_config
+                    session=session,
+                    order_id=order_id,
+                    recipe_config=recipe_config,
                 )
 
             # Submit the recipe.
