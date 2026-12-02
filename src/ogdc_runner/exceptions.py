@@ -83,3 +83,9 @@ class OgdcOrderNotFound(OgdcOrderError):
     """Exception raised when a specified order is not found."""
 
     pass
+
+
+class OgdcRecipeStagingError(OgdcRunnerException):
+    """Exception raised when a recipe cannot be staged from its location."""
+
+    pass
