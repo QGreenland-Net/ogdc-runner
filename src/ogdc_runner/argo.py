@@ -445,7 +445,7 @@ def wait_for_workflow_completion(workflow_name: str) -> None:
         if status:
             logger.info(f"Workflow status: {status}")
             # Terminal states
-            if status == "Failed":
+            if status in ("Failed", "Error"):
                 raise OgdcWorkflowExecutionError(
                     f"Workflow with name '{workflow_name}' failed."
                 )
