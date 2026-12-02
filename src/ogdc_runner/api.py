@@ -31,7 +31,6 @@ def submit_ogdc_recipe(
         overwrite=overwrite,
         order_id=order_id,
     ):
-        # TODO: update status to indicate that the recipe is already published..
         err_msg = f"Data for recipe {recipe_config.id} have already been published."
         raise OgdcDataAlreadyPublished(err_msg)
 
