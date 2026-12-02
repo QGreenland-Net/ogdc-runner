@@ -42,7 +42,7 @@ def stubber(monkeypatch):
 
 
 @pytest.fixture
-def client(mock_db):  # noqa: ARG001
+def client(mock_db_session):  # noqa: ARG001
     with TestClient(app) as c:
         yield c
 

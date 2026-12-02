@@ -11,7 +11,7 @@ from ogdc_runner.service.main import app
 from ogdc_runner.service.orders import get_order
 
 
-def test_version(mock_db):  # noqa: ARG001
+def test_version(mock_db_session):  # noqa: ARG001
     with TestClient(app) as client:
         response = client.get("/version")
         assert response.status_code == 200
@@ -19,7 +19,7 @@ def test_version(mock_db):  # noqa: ARG001
 
 
 def test_create_order_records_orcid_from_claims(
-    mock_db,  # noqa: ARG001
+    mock_db_session,  # noqa: ARG001
     test_shell_workflow_recipe_directory,
     monkeypatch,
 ):
