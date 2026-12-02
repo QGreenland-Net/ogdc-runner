@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from dataone.auth import ACCESS_MODE_OPEN
-from sqlmodel import StaticPool, create_engine
+from sqlmodel import Session, SQLModel, StaticPool, create_engine
 
 # OIDC-specific tests provide their own temporary credentials.
 os.environ.setdefault("ACCESS_MODE", ACCESS_MODE_OPEN)
@@ -42,31 +42,38 @@ def test_temp_output_recipe_directory() -> Path:
 
 
 @pytest.fixture
-def mock_db(monkeypatch):
-    """Fixture to mock out the OGDC API database.
+def mock_db_session(monkeypatch):
+    """Fixture to mock out the OGDC API database. Yields a db session.
 
     Uses an in-memory sqlite database instead of the live postgresql database.
 
     Ensures required envvars are set:
         * `OGDC_SECRET_KEY`
     """
+    engine = create_engine(
+        "sqlite:///:memory:",
+        # Needed for pytest running tests in different threads.
+        connect_args={"check_same_thread": False},
+        # Use one connection for all requests during tests.
+        # https://docs.sqlalchemy.org/en/13/core/pooling.html#sqlalchemy.pool.StaticPool
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
 
     @cache
     def mock_get_engine():
-        return create_engine(
-            "sqlite:///:memory:",
-            # Needed for pytest running tests in different threads.
-            connect_args={"check_same_thread": False},
-            # Use one connection for all requests during tests.
-            # https://docs.sqlalchemy.org/en/13/core/pooling.html#sqlalchemy.pool.StaticPool
-            poolclass=StaticPool,
-        )
+        return engine
 
     monkeypatch.setattr(db, "get_engine", mock_get_engine)
     monkeypatch.setenv(
         "OGDC_SECRET_KEY",
         "2ae25b5398824129235724f243811d7a335a98339abe4630e4e27d25e4f144a2",
     )
+
+    with Session(engine) as session:
+        yield session
+
+    engine.dispose()
 
 
 @pytest.fixture(autouse=True)

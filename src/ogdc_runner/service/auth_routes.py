@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import pydantic
 from dataone.auth import extract_orcid
@@ -109,7 +109,7 @@ def create_new_order(
     payload: OrderSubmitRequest,
     background_tasks: BackgroundTasks,
     session: SessionDependency,
-    claims: Annotated[dict, Depends(require_admin)],
+    claims: Annotated[dict[str, Any], Depends(require_admin)],
 ) -> OrderSubmitResponse:
     """Submit a recipe to OGDC for execution.
 
