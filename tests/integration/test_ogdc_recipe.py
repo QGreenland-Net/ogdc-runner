@@ -10,10 +10,10 @@ from ogdc_runner.exceptions import OgdcDataAlreadyPublished, OgdcInvalidRecipeDi
 from ogdc_runner.recipe import get_recipe_config
 
 
-def test_submit_ogdc_recipe_with_invalid_dir(tmp_path):
+def test_get_recipe_config_with_invalid_dir(tmp_path):
     """Test submitting a recipe from a non-existent directory raises an error."""
     with pytest.raises(OgdcInvalidRecipeDir):
-        (get_recipe_config(Path(tmp_path / "nonexistent")),)
+        get_recipe_config(Path(tmp_path / "nonexistent"))
 
 
 def test_submit_ogdc_recipe(test_shell_workflow_recipe_directory, test_order_id):
