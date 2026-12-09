@@ -42,6 +42,8 @@ dependencies = [
   "psycopg[binary]",
   # d1_python package
   "dataone.libclient>=3.5.0",
+  "lxml",
+  "rdflib",
   # s3 API
   "boto3 >=1.42",
   "itsdangerous>=2.2.0",

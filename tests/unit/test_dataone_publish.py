@@ -9,9 +9,10 @@ import types
 
 import d1_common.resource_map
 import d1_common.system_metadata
-import publish
 import pytest
 from lxml import etree
+
+from ogdc_runner.dataone import publish
 
 CN = "https://cn-stage.test.dataone.org/cn"
 OWNER = "http://orcid.org/0000-0000-0000-0001"
