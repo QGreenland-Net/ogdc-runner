@@ -59,3 +59,12 @@ def test_get_order_details(
         assert response.status_code == 200
         response_data = response.json()
         assert response_data["order_id"] == test_order_id
+
+
+def test_get_order_details_not_found(
+    mock_db_session,  # noqa: ARG001
+):
+    """Asserts that a 404 is returned when an order is not found for `/orders/{order_id}`."""
+    with TestClient(app) as client:
+        response = client.get("/orders/does-not-exist")
+        assert response.status_code == 404

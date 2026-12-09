@@ -14,7 +14,7 @@ from loguru import logger
 
 from ogdc_runner.api import submit_ogdc_recipe
 from ogdc_runner.argo import get_recipe_workflows_for_order
-from ogdc_runner.exceptions import OgdcOutputDataRetrievalError
+from ogdc_runner.exceptions import OgdcOrderNotFound, OgdcOutputDataRetrievalError
 from ogdc_runner.publish import get_temporary_output_data_url
 from ogdc_runner.recipe import get_recipe_config, stage_ogdc_recipe
 from ogdc_runner.service.auth import auth_client
@@ -157,12 +157,18 @@ def get_order_details(
     session: SessionDependency,
 ) -> OrderDetailResponse:
     """Check an OGDC order status."""
-    order = get_order(session=session, order_id=order_id)
-    return OrderDetailResponse(
-        order_id=order_id,
-        status=order.status,
-        status_message=order.status_message,
-    )
+    try:
+        order = get_order(session=session, order_id=order_id)
+        return OrderDetailResponse(
+            order_id=order_id,
+            status=order.status,
+            status_message=order.status_message,
+        )
+    except OgdcOrderNotFound as e:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Order {order_id} was not found: {e}.",
+        ) from e
 
 
 class OrderOutputResponse(pydantic.BaseModel):
