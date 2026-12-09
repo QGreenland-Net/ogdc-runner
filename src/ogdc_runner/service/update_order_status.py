@@ -1,3 +1,9 @@
+"""Module providing a CLI to update a given order's status.
+
+This CLI is used by the exit handler of `OgdcRecipeWorkflow` to update the order
+status after the recipe workflow has completed.
+"""
+
 from __future__ import annotations
 
 import click
