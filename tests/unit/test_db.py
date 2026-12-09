@@ -86,6 +86,8 @@ def test_update_order_status_allowed_transition_is_applied(
         (OrderStatus.FAILED, OrderStatus.RUNNING),
         (OrderStatus.SUCCEEDED, OrderStatus.FAILED),
         (OrderStatus.RUNNING, OrderStatus.SUBMITTED),  # backwards
+        (OrderStatus.UNKNOWN, OrderStatus.RUNNING),  # UNKNOWN is terminal
+        (OrderStatus.UNKNOWN, OrderStatus.SUCCEEDED),
     ],
 )
 def test_update_order_status_disallowed_transition_is_ignored(

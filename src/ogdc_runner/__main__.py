@@ -199,7 +199,7 @@ def _wait_for_order_completion(
             print("Order completed successfully.")
             return
 
-        if status in ("Failed", "Error"):
+        if status in ("Failed", "Error", "Unknown"):
             err_msg = f"Order {order_id} terminated with status: {_order_status_message(details)}"
             raise OgdcWorkflowExecutionError(err_msg)
         time.sleep(5)

@@ -37,7 +37,12 @@ class OrderStatus(enum.StrEnum):
 
 ALLOWED_STATUS_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.SUBMITTED: frozenset(
-        {OrderStatus.RUNNING, OrderStatus.SUCCEEDED, OrderStatus.FAILED}
+        {
+            OrderStatus.RUNNING,
+            OrderStatus.SUCCEEDED,
+            OrderStatus.FAILED,
+            OrderStatus.UNKNOWN,
+        }
     ),
     OrderStatus.RUNNING: frozenset(
         {OrderStatus.SUCCEEDED, OrderStatus.FAILED, OrderStatus.UNKNOWN}
@@ -45,8 +50,11 @@ ALLOWED_STATUS_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     # Terminal conditions
     OrderStatus.SUCCEEDED: frozenset(),
     OrderStatus.FAILED: frozenset(),
-    # UNknown is unlikely to be encountered, and would occur if the exit handler
-    # is given an unexpected status message. This could be a failure.
+    # Unknown is unlikely to be encountered, and would occur if the exit handler
+    # is given an unexpected status message. This could be a failure. This is
+    # considered a terminal status because it would originate from the recipe
+    # workflow's exit handler, which is the final factor in determining an
+    # order's status.
     OrderStatus.UNKNOWN: frozenset(),
 }
 
