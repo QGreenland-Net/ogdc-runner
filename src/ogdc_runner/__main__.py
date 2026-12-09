@@ -150,7 +150,7 @@ def _get_order_details(config: Config, order_id: str) -> dict[str, str]:
     return response_data
 
 
-def _order_status_messgae(order_details: dict[str, str]) -> str:
+def _order_status_message(order_details: dict[str, str]) -> str:
     status_message = order_details["status"]
     if order_details["status_message"]:
         status_message += f" - {order_details['status_message']}"
@@ -200,7 +200,7 @@ def _wait_for_order_completion(
             return
 
         if status in ("Failed", "Error"):
-            err_msg = f"Order {order_id} terminated with status: {_order_status_messgae(details)}"
+            err_msg = f"Order {order_id} terminated with status: {_order_status_message(details)}"
             raise OgdcWorkflowExecutionError(err_msg)
         time.sleep(5)
 
@@ -338,7 +338,7 @@ def check_order_status(ctx: click.Context, order_id: str) -> None:
     """Check an order's status."""
     config = ctx.obj
     details = _get_order_details(config, order_id)
-    print(f"Order {order_id} has status {_order_status_messgae(details)}.")
+    print(f"Order {order_id} has status {_order_status_message(details)}.")
 
 
 @cli.command
