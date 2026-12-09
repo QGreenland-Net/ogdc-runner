@@ -8,7 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from ogdc_runner.__main__ import cli
-from ogdc_runner.service.orders import OrderStatus, create_order, get_order_status
+from ogdc_runner.service.orders import OrderStatus, create_order, get_order
 from ogdc_runner.service.update_order_status import update_order_cli
 
 TARGET_MODULE_FOR_MOCK = "ogdc_runner.__main__"
@@ -92,23 +92,31 @@ def test_update_order_cli(
         session=mock_db_session,
         recipe_location="/foo/",
     )
-    order_status = get_order_status(
+    order = get_order(
         session=mock_db_session,
         order_id=test_order_id,
     )
-    assert order_status == OrderStatus.SUBMITTED
+    assert order.status == OrderStatus.SUBMITTED
 
     # Use the CLI to update the status to "Failed"
     runner = CliRunner()
     result = runner.invoke(
         update_order_cli,
-        ["--order-id", test_order_id, "--workflow-status", OrderStatus.FAILED],
+        [
+            "--order-id",
+            test_order_id,
+            "--workflow-status",
+            OrderStatus.FAILED,
+        ],
     )
+    assert result.exit_code == 0
 
     # Assert that the new order status is "Failed"
-    assert result.exit_code == 0
-    order_status = get_order_status(
+    mock_db_session.expire_all()
+    order = get_order(
         session=mock_db_session,
         order_id=test_order_id,
     )
-    assert order_status == OrderStatus.FAILED
+    assert order.status == OrderStatus.FAILED
+    assert order.status_message
+    assert "Order failed during recipe execution" in order.status_message
