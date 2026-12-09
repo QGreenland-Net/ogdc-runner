@@ -8,7 +8,7 @@ from ogdc_runner import __version__
 from ogdc_runner.service import auth_routes
 from ogdc_runner.service.db import get_db_session
 from ogdc_runner.service.main import app
-from ogdc_runner.service.orders import get_order
+from ogdc_runner.service.orders import create_order, get_order
 
 
 def test_version(mock_db_session):  # noqa: ARG001
@@ -44,3 +44,18 @@ def test_create_order_records_orcid_from_claims(
     finally:
         # Ensure we clear the dependency overrides
         app.dependency_overrides.clear()
+
+
+def test_get_order_details(
+    mock_db_session,
+    test_shell_workflow_recipe_directory,
+):
+    test_order_id = create_order(
+        session=mock_db_session,
+        recipe_location=str(test_shell_workflow_recipe_directory),
+    )
+    with TestClient(app) as client:
+        response = client.get(f"/orders/{test_order_id}")
+        assert response.status_code == 200
+        response_data = response.json()
+        assert response_data["order_id"] == test_order_id
