@@ -252,6 +252,7 @@ def check_for_existing_published_data(
         # probably use `hera` to filter for a matching workflow based on the
         # `recipe_config.id`, and check its output, but this will be much easier
         # to implement once we track recipe executions in the database.
+        # Will be addressed in: https://github.com/QGreenland-Net/ogdc-runner/issues/213
         logger.warning(
             f"Assuming temporary data are not published for '{recipe_config.name}'"
         )
