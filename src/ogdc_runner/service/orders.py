@@ -68,8 +68,6 @@ class Order(SQLModel, table=True):
     # For ORCID-authenticated users, the username will be the ORCID identifier string.
     username: str | None = None
 
-    # TODO: add association with argo workflow(s) ran for this order.
-
     # Recipe execution details.
     recipe_location: str  # where the recipe came from (path or URL as submitted)
     recipe_id: str | None = None  # set after parsing
