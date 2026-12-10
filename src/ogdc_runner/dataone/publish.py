@@ -1,4 +1,4 @@
-"""Publish ogdc-runner workflow outputs to DataONE (QGreenland-Net/.github#70).
+"""Publish ogdc-runner workflow outputs to DataONE.
 
 Two modes:
 
@@ -82,11 +82,6 @@ _AFTER_METHODS = (
     "otherEntity",
     *_AFTER_ENTITIES,
 )
-
-
-# --------------------------------------------------------------------------- #
-# Small helpers
-# --------------------------------------------------------------------------- #
 
 
 @dataclasses.dataclass
