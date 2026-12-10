@@ -33,6 +33,7 @@ def update_order_cli(
     # handler that calls this doesn't have access to that information. We would
     # have to query Argo for the associated workflow(s) and extract error
     # message(s).
+    # TO be addressed in: https://github.com/QGreenland-Net/ogdc-runner/issues/214
     message = None
     if order_status == OrderStatus.FAILED:
         message = "Order failed during recipe execution. See associated Argo Workflow logs for details."
