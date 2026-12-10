@@ -73,6 +73,8 @@ New users can be given access via the keycloak administrator user interface.
 - `ARGO_NAMESPACE` (optional): kubernetes namespace in which argo workflows are
   submitted, defaults to `qgnet`. The ogdc-helm chart sets this to the release
   namespace.
+- `RELEASE_NAME` (optional - default=`qgnet-ogdc`): kubernetes release name in
+  which the OGDC is deployed.
 
 ## S3 object storage and `/storage` links
 

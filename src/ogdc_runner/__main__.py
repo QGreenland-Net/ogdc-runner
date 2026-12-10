@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlparse
 
 import click
@@ -129,27 +130,37 @@ def _check_ogdc_api_error(response: requests.Response) -> None:
         raise OgdcServiceApiError(err_msg)
 
 
-def _get_workflow_status(config: Config, identifier: str) -> str:
-    """Get the given workflow's status as a string."""
+def _get_order_details(config: Config, order_id: str) -> dict[str, str]:
+    """Get the given order's details."""
     headers = {}
     if config.access_mode != ACCESS_MODE_OPEN:
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.get(
-        url=f"{config.api_url}/workflows/{identifier}",
+        url=f"{config.api_url}/orders/{order_id}",
         headers=headers,
     )
 
     _check_ogdc_api_error(response)  # And here!
 
-    status = response.json()["status"]
+    response_data = response.json()
 
-    return str(status)
+    response_data = cast(dict[str, str], response_data)
+
+    return response_data
 
 
-def _wait_for_workflow_completion(
+def _order_status_message(order_details: dict[str, str]) -> str:
+    status_message = order_details["status"]
+    if order_details["status_message"]:
+        status_message += f" - {order_details['status_message']}"
+
+    return status_message
+
+
+def _wait_for_order_completion(
     config: Config,
-    identifier: str,
+    order_id: str,
     timeout_seconds: int = 1800,  # 30 minute default
     error_threshold: int = 5,  # max consecutive API errors
 ) -> None:
@@ -157,17 +168,17 @@ def _wait_for_workflow_completion(
     start_time = time.time()
     consecutive_errors = 0
 
-    print(f"Monitoring workflow: {identifier}")
+    print(f"Monitoring order: {order_id}")
 
     while True:
         # global timeout
         if time.time() - start_time > timeout_seconds:
             raise TimeoutError(
-                f"Monitor for {identifier} timed out after {timeout_seconds}s."
+                f"Monitor for {order_id} timed out after {timeout_seconds}s."
             )
 
         try:
-            status = _get_workflow_status(config, identifier)
+            details = _get_order_details(config, order_id)
             consecutive_errors = 0  # reset on success
         except Exception as e:
             consecutive_errors += 1
@@ -178,18 +189,19 @@ def _wait_for_workflow_completion(
             time.sleep(5)
             continue
 
+        status = details["status"]
+
         timestamp = f"{dt.datetime.now():%Y-%m-%d@%H:%M:%S}"
         display_status = status if status else "Initializing..."
-        print(f"[{timestamp}] ID: {identifier} | Status: {display_status}")
+        print(f"[{timestamp}] Order ID: {order_id} | Status: {display_status}")
 
         if status == "Succeeded":
-            print("Workflow completed successfully.")
+            print("Order completed successfully.")
             return
 
-        if status in ("Failed", "Error"):
-            raise OgdcWorkflowExecutionError(
-                f"Workflow {identifier} terminated with status: {status}"
-            )
+        if status in ("Failed", "Error", "Unknown"):
+            err_msg = f"Order {order_id} terminated with status: {_order_status_message(details)}"
+            raise OgdcWorkflowExecutionError(err_msg)
         time.sleep(5)
 
 
@@ -298,7 +310,7 @@ def submit(ctx: click.Context, recipe_path: str, wait: bool, overwrite: bool) ->
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.post(
-        url=f"{config.api_url}/workflows",
+        url=f"{config.api_url}/orders",
         json={
             "recipe_path": recipe_path,
             "overwrite": overwrite,
@@ -310,23 +322,23 @@ def submit(ctx: click.Context, recipe_path: str, wait: bool, overwrite: bool) ->
     print(response.json()["message"])
 
     if wait:
-        identifier = response.json()["recipe_identifier"]
+        identifier = response.json()["order_id"]
         print("Waiting for completion...")
-        _wait_for_workflow_completion(config, identifier)
+        _wait_for_order_completion(config, identifier)
 
 
 @cli.command
 @click.argument(
-    "workflow_name",
+    "order_id",
     required=True,
     type=str,
 )
 @click.pass_context
-def check_workflow_status(ctx: click.Context, workflow_name: str) -> None:
-    """Check an argo workflow's status."""
+def check_order_status(ctx: click.Context, order_id: str) -> None:
+    """Check an order's status."""
     config = ctx.obj
-    status = _get_workflow_status(config, workflow_name)
-    print(f"Workflow {workflow_name} has status {status}.")
+    details = _get_order_details(config, order_id)
+    print(f"Order {order_id} has status {_order_status_message(details)}.")
 
 
 @cli.command
@@ -379,15 +391,17 @@ def validate_all_recipes(recipes_location: str, ref: str) -> None:
         sys.exit(1)
 
 
-def _download_output_for_workflow(
-    config: Config, workflow_name: str, output_dir: Path
+def _download_output_for_order(
+    config: Config,
+    order_id: str,
+    output_dir: Path,
 ) -> None:
     headers = {}
     if config.access_mode != ACCESS_MODE_OPEN:
         headers["Authorization"] = f"Bearer {_get_api_token(config)}"
 
     response = config.session.get(
-        url=f"{config.api_url}/workflows/{workflow_name}/output",
+        url=f"{config.api_url}/orders/{order_id}/output",
         headers=headers,
     )
 
@@ -410,20 +424,20 @@ def _download_output_for_workflow(
 
 @cli.command
 @click.argument(
-    "workflow_name",
+    "order_id",
     required=True,
     type=str,
 )
 @click.option(
     "--output-dir",
     default=Path("./"),
-    help="Output directory to place the workflow output.",
+    help="Output directory to place the order output.",
     type=click.Path(
         writable=True, file_okay=False, dir_okay=True, resolve_path=True, path_type=Path
     ),
 )
 @click.pass_context
-def get_output(ctx: click.Context, workflow_name: str, output_dir: Path) -> None:
-    """Get the temporary output for the given workflow."""
+def get_output(ctx: click.Context, order_id: str, output_dir: Path) -> None:
+    """Get the temporary output for the given order."""
     config = ctx.obj
-    _download_output_for_workflow(config, workflow_name, output_dir)
+    _download_output_for_order(config, order_id, output_dir)
