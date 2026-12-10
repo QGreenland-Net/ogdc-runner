@@ -1,5 +1,7 @@
 ## NEXT_VERSION
 
+- Add identifier label to each argo workflow submitted for a recipe.
+
 ## v0.5.0
 
 - Configure the S3 client with generic `S3_ENDPOINT_URL`, `S3_BUCKET`,
