@@ -216,6 +216,7 @@ ignore = [
   "RET504",   # Unnecessary assignment before return statement
   "BLE001",   # Do not catch blind exception: `Exception`
   "SIM117",   # Use a single `with` statement with multiple contexts instead of nested `with` statements
+  "TRY201",   # Use `raise` without specifying exception name
 ]
 isort.required-imports = ["from __future__ import annotations"]
 # Uncomment if using a _compat.typing backport
