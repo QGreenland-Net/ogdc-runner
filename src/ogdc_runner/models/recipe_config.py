@@ -357,7 +357,7 @@ class ShellWorkflow(Workflow):
     def get_commands_from_sh_file(self) -> list[str]:
         """Returns a list of commands run from the workflow `sh_file`."""
         if not isinstance(self.sh_file, Path):
-            raise ValueError(
+            raise TypeError(
                 "`sh_file` must be a fully qualified `Path`."
                 f" Got: {self.sh_file} (type: {type(self.sh_file)})."
             )

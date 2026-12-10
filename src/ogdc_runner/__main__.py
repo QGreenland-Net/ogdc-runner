@@ -120,7 +120,7 @@ def _check_ogdc_api_error(response: requests.Response) -> None:
     if not response.ok:
         try:
             detail = response.json()["detail"]
-        except Exception:
+        except (ValueError, KeyError, TypeError):
             detail = "No error details."
         err_msg = (
             f"API Error with status code {response.status_code}: {response.reason}."
