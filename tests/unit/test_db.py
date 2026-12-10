@@ -159,4 +159,5 @@ def test__submit_recipe_with_bad_recipe_location_sets_failed_message(mock_db_ses
     assert order.status == OrderStatus.FAILED
     assert order.status_message
     assert "Failed to stage recipe" in order.status_message
-    assert "FileNotFoundError(['/does/not/exist'])" in order.status_message
+    assert "FileNotFoundError" in order.status_message
+    assert "/does/not/exist" in order.status_message
