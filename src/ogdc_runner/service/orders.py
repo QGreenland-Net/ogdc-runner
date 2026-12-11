@@ -8,6 +8,7 @@ from typing import NewType, Self, cast
 from loguru import logger
 from sqlmodel import Field, Session, SQLModel, col, select, update
 
+from ogdc_runner.constants import TEMPORARY_OUTPUT_PUBLISHED_WINDOW
 from ogdc_runner.exceptions import OgdcOrderNotFound
 from ogdc_runner.models.recipe_config import RecipeConfig
 
@@ -81,6 +82,32 @@ def get_order(*, session: Session, order_id: str) -> Order:
         raise OgdcOrderNotFound(f"Order with {order_id=} not found.")
 
     return order_record
+
+
+def get_published_order_for_recipe(
+    *,
+    session: Session,
+    recipe_config: RecipeConfig,
+) -> Order | None:
+    """Return the most recent succeeded order whose output is still published.
+
+    Temporary outputs must have completed within the retention window.
+    """
+    selection = select(Order).where(
+        col(Order.recipe_id) == recipe_config.id,
+        col(Order.output_type) == recipe_config.output.type,
+        col(Order.status) == OrderStatus.SUCCEEDED,
+    )
+
+    if recipe_config.output.type == "temporary":
+        since = dt.datetime.now(dt.UTC) - TEMPORARY_OUTPUT_PUBLISHED_WINDOW
+        selection = selection.where(col(Order.updated_at) >= since)
+
+    return session.exec(
+        selection.order_by(
+            col(Order.updated_at).desc(),
+        )
+    ).first()
 
 
 OrderId = NewType("OrderId", str)

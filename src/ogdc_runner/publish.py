@@ -13,7 +13,6 @@ from hera.workflows import (
     Artifact,
     Container,
     NoneArchiveStrategy,
-    Parameter,
     Steps,
     models,
 )
@@ -29,7 +28,6 @@ from ogdc_runner.argo import (
 from ogdc_runner.exceptions import (
     OgdcMissingEnvvar,
     OgdcOutputDataRetrievalError,
-    OgdcWorkflowExecutionError,
 )
 from ogdc_runner.models.recipe_config import (
     DataOneRecipeOutput,
@@ -37,7 +35,8 @@ from ogdc_runner.models.recipe_config import (
     RecipeConfig,
     TemporaryRecipeOutput,
 )
-from ogdc_runner.service.orders import OrderId
+from ogdc_runner.service.db import get_db_session
+from ogdc_runner.service.orders import Order, OrderId, get_published_order_for_recipe
 from ogdc_runner.storage_links import build_signed_url
 
 
@@ -159,106 +158,23 @@ def remove_existing_published_data(
     wait_for_workflow_completion(workflow_name)
 
 
-def check_for_existing_pvc_published_data(
-    *,
-    order_id: OrderId,
-    recipe_config: RecipeConfig,
-) -> bool:
-    """Execute argo workflow that checks if the given recipe has published data to PVC.
-
-    Waits for the workflow to complete and returns `True` if data have already
-    been published for the given recipe, otherwise `False`.
-    """
-    with OgdcWorkflow(
-        order_id=order_id,
-        name="check-published",
-        entrypoint="steps",
-        workflows_service=ARGO_WORKFLOW_SERVICE,
-    ) as w:
-        check_dir_template = Container(
-            name="check-already-published",
-            command=["sh", "-c"],
-            # Check for the existence of the recipe-specific subpath. If it
-            # exists, write out a file with "yes". Otherwise write out a file
-            # with "no". This file becomes an argo parameter that we can check
-            # later.
-            args=[
-                f'test -d /mnt/{recipe_config.id} && echo "yes" > /tmp/published.txt || echo "no" > /tmp/published.txt',
-            ],
-            outputs=[
-                Parameter(
-                    name="data-published",
-                    value_from=models.ValueFrom(path="/tmp/published.txt"),
-                ),
-            ],
-            volume_mounts=[
-                models.VolumeMount(
-                    name=OGDC_WORKFLOW_PVC.name,
-                    mount_path="/mnt/",
-                ),
-            ],
-        )
-
-        with Steps(name="steps"):
-            check_dir_template()
-
-    # wait for the workflow to complete.
-    workflow_name = submit_workflow(workflow=w)
-
-    wait_for_workflow_completion(workflow_name)
-
-    # If overwrite is not True, we need to check the result of the
-    # `check-already-published` step to see if the data have been published or
-    # not.
-    # Check the result. Get an updated instance of the workflow, with the latest
-    # states for all notdes. Then, iterate through the nodes and find the
-    # template we define above ("check-already-published") and extract its
-    # output parameter.
-    completed_workflow = ARGO_WORKFLOW_SERVICE.get_workflow(name=workflow_name)
-    result = None
-    for node in completed_workflow.status.nodes.values():  # type: ignore[union-attr]
-        if node.template_name == "check-already-published":
-            result = node.outputs.parameters[0].value  # type: ignore[union-attr, index]
-    if not result:
-        err_msg = "Failed to check if data have been published"
-        raise OgdcWorkflowExecutionError(err_msg)
-
-    assert result in ("yes", "no")
-
-    # Cleanup this workflow, it is no longer needed
-    ARGO_WORKFLOW_SERVICE.delete_workflow(workflow_name)
-
-    return result == "yes"
-
-
-def check_for_existing_published_data(
+def check_for_existing_published_order(
     *,
     recipe_config: RecipeConfig,
-    order_id: OrderId,
-) -> bool:
-    """Execute argo workflow that checks if the given recipe has published data.
+) -> Order | None:
+    """Check the database for orders that have already published data for the given recipe.
 
-    Returns `True` if data have already been published for the given recipe,
-    otherwise `False`.
+    Returns `Order` object if data have already been published for
+    the given recipe, otherwise `None`.
     """
-    if recipe_config.output.type == "pvc":
-        return check_for_existing_pvc_published_data(
-            recipe_config=recipe_config, order_id=order_id
+    # Query the database to find out if a given recipe has already been published.
+    with get_db_session() as session:
+        order = get_published_order_for_recipe(
+            session=session,
+            recipe_config=recipe_config,
         )
-    if recipe_config.output.type == "temporary":
-        # TODO: implement check for temporary output status. This cannot be
-        # derived from the recipe_config alone, because the temporary output
-        # location uses a key that's based on the argo workflow name. We could
-        # probably use `hera` to filter for a matching workflow based on the
-        # `recipe_config.id`, and check its output, but this will be much easier
-        # to implement once we track recipe executions in the database.
-        # Will be addressed in: https://github.com/QGreenland-Net/ogdc-runner/issues/213
-        logger.warning(
-            f"Assuming temporary data are not published for '{recipe_config.name}'"
-        )
-        return False
-    err_msg = "Checking publication status of {recipe_config.output.type} output type is not supported."
-    raise NotImplementedError(err_msg)
+
+        return order
 
 
 def data_already_published(
@@ -266,34 +182,35 @@ def data_already_published(
     recipe_config: RecipeConfig,
     order_id: OrderId,
     overwrite: bool,
-) -> bool:
+) -> Order | None:
     """Check for the existence of published data for the given
     recipe and optionally remove it.
 
     If `overwrite=True`, this function will remove any existing published data
     for the provided recipe.
 
-    Returns `True` if data have already been published for the given recipe,
-    otherwise `False`.
+    Returns an `Order` object if data have already been published for
+    the given recipe, otherwise `None`.
     """
     if overwrite:
         if isinstance(recipe_config.output, TemporaryRecipeOutput):
             logger.warning(
                 f"Skipping overwrite cleanup for temporary output recipe '{recipe_config.name}'."
             )
-            return False
+            return None
 
         # If `overwrite` is True, remove the existing data and return `False`.
         remove_existing_published_data(
             recipe_config=recipe_config,
             order_id=order_id,
         )
-        return False
+        return None
 
-    return check_for_existing_published_data(
+    published_order = check_for_existing_published_order(
         recipe_config=recipe_config,
-        order_id=order_id,
     )
+
+    return published_order
 
 
 def get_s3_bucket() -> str:
