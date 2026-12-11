@@ -20,6 +20,7 @@ from hera.workflows import (
 )
 from loguru import logger
 
+from ogdc_runner.constants import TEMPORARY_OUTPUT_TTL
 from ogdc_runner.exceptions import OgdcInvalidRecipeConfig, OgdcWorkflowExecutionError
 from ogdc_runner.models.recipe_config import PvcMountInput, RecipeConfig
 from ogdc_runner.service.orders import OrderId
@@ -646,7 +647,7 @@ def OgdcRecipeWorkflow(
         # Sufficient time should be provided to allow users to download
         # outputs if they are of the "temporary" type (7 days)
         ttl_strategy = models.TTLStrategy(
-            seconds_after_success=60 * 60 * 24 * 7,
+            seconds_after_success=int(TEMPORARY_OUTPUT_TTL.total_seconds()),
         )
         workflow_kwargs["ttl_strategy"] = ttl_strategy
 

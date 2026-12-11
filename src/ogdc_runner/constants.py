@@ -1,6 +1,7 @@
 # .txt? To make sure it's clear the file can't be executed directly
 from __future__ import annotations
 
+import datetime as dt
 import os
 
 # .yaml and .yml?
@@ -11,3 +12,10 @@ RECIPE_CONFIG_FILENAME = "meta.yml"
 # This prevents resource exhaustion while allowing the workflow orchestrator to
 # automatically schedule queued tasks as active tasks complete.
 MAX_PARALLEL_LIMIT = int(os.environ.get("OGDC_MAX_PARALLEL_LIMIT", "5"))
+
+# Temporary outputs have this TTL
+TEMPORARY_OUTPUT_TTL: dt.timedelta = dt.timedelta(days=7)
+# Don't report data as published if it's about to expire.
+TEMPORARY_OUTPUT_PUBLISHED_WINDOW: dt.timedelta = TEMPORARY_OUTPUT_TTL - dt.timedelta(
+    days=1
+)
