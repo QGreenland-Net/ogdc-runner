@@ -12,6 +12,8 @@ ENV API_ROOT_PATH="/"
 # libpq-dev is required for connecting to postgresql db
 RUN apt update && apt install -y wget rsync pip python3-venv libpq-dev zip netcdf-bin libnetcdf-dev git
 
+# set uid to 1001 (generic k8s pod user)
+# set guid to 1004 (datateam)
 ARG APP_UID=1001
 ARG APP_GID=1004
 RUN groupadd --gid ${APP_GID} ogdc \
