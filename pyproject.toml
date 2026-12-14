@@ -46,6 +46,7 @@ dependencies = [
   "boto3 >=1.42",
   "itsdangerous>=2.2.0",
   "dataone-auth",
+  "alembic >=1.20.1",
 ]
 
 [project.optional-dependencies]
