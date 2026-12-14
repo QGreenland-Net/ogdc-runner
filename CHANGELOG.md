@@ -1,6 +1,5 @@
 ## NEXT_VERSION
 
-- Add identifier label to each argo workflow submitted for a recipe.
 - Add order_id label to each argo workflow submitted for a recipe.
 - Add `order` table to postgres database that tracks user-submitted recipe
   executions as orders. `order` table contains information like `username`,
