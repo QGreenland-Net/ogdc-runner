@@ -8,6 +8,9 @@
   -> `Running` -> `Succeeded` (or `Failed`).
 - Rename Workflows API endpoints from `/workflows/` -> `/orders/` to reflect new
   order-based design.
+- Docker image now runs as a non-root user (UID 1001, GID 1004) instead of
+  root. Deployments must make mounted files (e.g. the OIDC client secret)
+  readable by that user, e.g. via the pod's `fsGroup`.
 
 ## v0.5.0
 
