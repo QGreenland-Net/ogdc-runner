@@ -1,12 +1,163 @@
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
+from sqlmodel import Session
 
-from ogdc_runner.service import db
+from ogdc_runner.exceptions import OgdcOrderNotFound, OgdcRecipeStagingError
+from ogdc_runner.service.auth_routes import _submit_recipe
+from ogdc_runner.service.orders import (
+    ALLOWED_STATUS_TRANSITIONS,
+    Order,
+    OrderId,
+    OrderStatus,
+    create_order,
+    get_order,
+    get_order_status,
+    update_order_status,
+)
 
 
-@pytest.fixture(autouse=True)
-def _fresh_engine_cache():
-    db.get_engine.cache_clear()
-    yield
-    db.get_engine.cache_clear()
+def test_create_order_and_update_order_status(mock_db_session):
+    order_id = create_order(
+        session=mock_db_session,
+        recipe_location="/test/location",
+    )
+
+    assert (
+        update_order_status(
+            session=mock_db_session, order_id=order_id, order_status=OrderStatus.RUNNING
+        )
+        is True
+    )
+
+    assert (
+        get_order_status(session=mock_db_session, order_id=order_id)
+        == OrderStatus.RUNNING
+    )
+
+
+def _create_order_with_status(session: Session, order_status: OrderStatus) -> OrderId:
+    order_id = "test-order-id"
+    session.add(
+        Order(
+            id=order_id,
+            status=order_status,
+            recipe_location="/test/location",
+        )
+    )
+    session.commit()
+    order_id = cast(OrderId, order_id)
+    return order_id
+
+
+@pytest.mark.parametrize(
+    ("start_status", "target_status"),
+    [
+        (start_status, target_status)
+        for start_status, targets in ALLOWED_STATUS_TRANSITIONS.items()
+        for target_status in targets
+    ],
+)
+def test_update_order_status_allowed_transition_is_applied(
+    mock_db_session, start_status, target_status
+):
+    order_id = _create_order_with_status(
+        session=mock_db_session, order_status=start_status
+    )
+
+    assert (
+        update_order_status(
+            session=mock_db_session,
+            order_id=order_id,
+            order_status=target_status,
+        )
+        is True
+    )
+
+    assert get_order_status(session=mock_db_session, order_id=order_id) == target_status
+
+
+@pytest.mark.parametrize(
+    ("start_status", "target_status"),
+    [
+        (OrderStatus.SUCCEEDED, OrderStatus.RUNNING),  # late "Running" hook
+        (OrderStatus.FAILED, OrderStatus.RUNNING),
+        (OrderStatus.SUCCEEDED, OrderStatus.FAILED),
+        (OrderStatus.RUNNING, OrderStatus.SUBMITTED),  # backwards
+        (OrderStatus.UNKNOWN, OrderStatus.RUNNING),  # UNKNOWN is terminal
+        (OrderStatus.UNKNOWN, OrderStatus.SUCCEEDED),
+    ],
+)
+def test_update_order_status_disallowed_transition_is_ignored(
+    mock_db_session, start_status, target_status
+):
+    order_id = _create_order_with_status(
+        session=mock_db_session, order_status=start_status
+    )
+
+    assert (
+        update_order_status(
+            session=mock_db_session,
+            order_id=order_id,
+            order_status=target_status,
+        )
+        is False
+    )
+
+    assert get_order_status(session=mock_db_session, order_id=order_id) == start_status
+
+
+def test_update_order_status_same_status_is_idempotent(mock_db_session):
+    shared_status = OrderStatus.RUNNING
+    order_id = _create_order_with_status(
+        session=mock_db_session, order_status=shared_status
+    )
+
+    assert (
+        update_order_status(
+            session=mock_db_session,
+            order_id=order_id,
+            order_status=shared_status,
+        )
+        is True
+    )
+
+    assert get_order_status(session=mock_db_session, order_id=order_id) == shared_status
+
+
+def test__get_order(mock_db_session):
+    order_id = create_order(session=mock_db_session, recipe_location="/test/location")
+
+    order_record = get_order(session=mock_db_session, order_id=order_id)
+
+    assert order_record.id == order_id
+
+    # Test that an appropriate error is raised when an order does not exist.
+    with pytest.raises(OgdcOrderNotFound):
+        get_order(session=mock_db_session, order_id="does_not_exist")
+
+
+def test__submit_recipe_with_bad_recipe_location_sets_failed_message(mock_db_session):
+    """Test that `_submit_recipe` updates the db status when an error staging the recipe is encountered."""
+    bad_recipe_location = "/does/not/exist"
+    order_id = create_order(
+        session=mock_db_session,
+        recipe_location=bad_recipe_location,
+    )
+
+    with pytest.raises(OgdcRecipeStagingError):
+        _submit_recipe(
+            recipe_path=bad_recipe_location,
+            overwrite=False,
+            order_id=order_id,
+        )
+
+    order = get_order(session=mock_db_session, order_id=order_id)
+
+    assert order.status == OrderStatus.FAILED
+    assert order.status_message
+    assert "Failed to stage recipe" in order.status_message
+    assert "FileNotFoundError" in order.status_message
+    assert "/does/not/exist" in order.status_message

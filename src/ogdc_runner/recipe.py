@@ -13,22 +13,31 @@ from loguru import logger
 from pydantic import ValidationError
 
 from ogdc_runner.constants import RECIPE_CONFIG_FILENAME
-from ogdc_runner.exceptions import OgdcInvalidRecipeConfig, OgdcInvalidRecipeDir
+from ogdc_runner.exceptions import (
+    OgdcInvalidRecipeConfig,
+    OgdcInvalidRecipeDir,
+    OgdcRecipeStagingError,
+)
 from ogdc_runner.models.recipe_config import RecipeConfig
 
 
-def stage_ogdc_recipe(recipe_location: str):  # type: ignore[no-untyped-def]
+@contextmanager
+def stage_ogdc_recipe(recipe_location: str) -> Generator[Path]:
     """Stages the recipe directory."""
 
-    temp_dir = tempfile.mkdtemp()
-    temp_path = Path(temp_dir)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+        try:
+            recipe_fs, recipe_fs_path = fsspec.core.url_to_fs(recipe_location)
+            recipe_fs.get([recipe_fs_path], str(temp_path), recursive=True)
+        except Exception as e:
+            msg = f"Failed to stage recipe from {recipe_location}: {e!r}"
+            logger.error(msg)
+            raise OgdcRecipeStagingError(msg) from e
 
-    recipe_fs, recipe_fs_path = fsspec.core.url_to_fs(recipe_location)
-    recipe_fs.get([recipe_fs_path], str(temp_path), recursive=True)
+        logger.success(f"staged recipe directory from {recipe_location} to {temp_dir}")
 
-    logger.success(f"staged recipe directory from {recipe_location} to {temp_dir}")
-
-    return temp_path
+        yield temp_path
 
 
 @contextmanager
@@ -56,7 +65,9 @@ def clone_recipes_repo(repo_url: str, ref: str = "main") -> Generator[Path]:
 
 
 def get_recipe_config(
-    recipe_directory: Path, *, check_urls: bool = False
+    recipe_directory: Path,
+    *,
+    check_urls: bool = False,
 ) -> RecipeConfig:
     """Extract config from a recipe configuration file (meta.yml).
 
