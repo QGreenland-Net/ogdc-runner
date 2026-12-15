@@ -178,6 +178,10 @@ module = [
 ]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "ogdc_runner.service.migrations.versions.*"
+disable_error_code = ["attr-defined"]
+
 
 [tool.ruff]
 src = ["src"]
