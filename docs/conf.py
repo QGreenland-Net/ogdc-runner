@@ -138,6 +138,10 @@ def _run_apidoc_cmd(app: Any) -> None:
             "--implicit-namespaces",
             "--force",
             src_dir,
+            # Autodoc ignores follow:
+            # Alembic migrations can't be imported outside of Alembic
+            str(src_dir / "service" / "migrations" / "env.py"),
+            str(src_dir / "service" / "migrations" / "versions"),
         ],
         check=True,
     )
