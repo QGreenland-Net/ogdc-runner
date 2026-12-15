@@ -21,6 +21,9 @@ depends_on: Union[str, Sequence[str], None] = ${repr(depends_on)}
 
 def upgrade() -> None:
     """Upgrade schema."""
+    # NOTE: autogenerate ignores tables that have no model (see `include_object`
+    # in env.py), so removing a model will NOT generate a `drop_table`. If this
+    # revision is meant to drop a table, add `op.drop_table(...)` by hand.
     ${upgrades if upgrades else "pass"}
 
 

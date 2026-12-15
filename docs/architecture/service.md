@@ -51,6 +51,12 @@ an import to the `migrations/env.py` file so that its metadata is in the
 SQLModel context used by alembic.
 ```
 
+```{note}
+Autogenerate only considers tables defined by our models, because the database
+is shared with other applications. Removing a model will not generate a
+`drop_table`; add it by hand to the new revision.
+```
+
 This will generate a new migration script with auto-generated commands to update
 the database based on the new schema. Review this script carefully and test it
 locally to ensure the migration works as expected.
