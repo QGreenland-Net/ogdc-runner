@@ -23,6 +23,10 @@ WORKDIR /ogdc_runner/
 COPY --chown=${APP_UID}:${APP_GID} . /ogdc_runner
 RUN chown ${APP_UID}:${APP_GID} /ogdc_runner
 
+# Workflow steps write to /input_dir and /output_dir at the filesystem root;
+# a non-root user can't create them at runtime, so pre-create them here.
+RUN mkdir -p /input_dir /output_dir && chown ${APP_UID}:${APP_GID} /input_dir /output_dir
+
 USER ${APP_UID}:${APP_GID}
 RUN python -m venv .venv && . ./.venv/bin/activate && pip install --editable .
 
