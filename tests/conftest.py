@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from dataone.auth import ACCESS_MODE_OPEN
-from sqlmodel import Session, SQLModel, StaticPool, create_engine
+from sqlmodel import Session, StaticPool, create_engine
 
 # OIDC-specific tests provide their own temporary credentials.
 os.environ.setdefault("ACCESS_MODE", ACCESS_MODE_OPEN)
@@ -42,14 +42,7 @@ def test_temp_output_recipe_directory() -> Path:
 
 
 @pytest.fixture
-def mock_db_session(monkeypatch):
-    """Fixture to mock out the OGDC API database. Yields a db session.
-
-    Uses an in-memory sqlite database instead of the live postgresql database.
-
-    Ensures required envvars are set:
-        * `OGDC_SECRET_KEY`
-    """
+def mock_db_engine(monkeypatch):
     engine = create_engine(
         "sqlite:///:memory:",
         # Needed for pytest running tests in different threads.
@@ -58,22 +51,42 @@ def mock_db_session(monkeypatch):
         # https://docs.sqlalchemy.org/en/13/core/pooling.html#sqlalchemy.pool.StaticPool
         poolclass=StaticPool,
     )
-    SQLModel.metadata.create_all(engine)
 
     @cache
     def mock_get_engine():
         return engine
 
-    monkeypatch.setattr(db, "get_engine", mock_get_engine)
+    # TODO: this should be set elsewhere?
     monkeypatch.setenv(
         "OGDC_SECRET_KEY",
         "2ae25b5398824129235724f243811d7a335a98339abe4630e4e27d25e4f144a2",
     )
 
-    with Session(engine) as session:
-        yield session
+    monkeypatch.setattr(db, "get_engine", mock_get_engine)
+
+    yield engine
 
     engine.dispose()
+
+
+@pytest.fixture
+def mock_init_db(
+    mock_db_engine,  # noqa: ARG001
+):
+    db.init_db()
+
+
+@pytest.fixture
+def mock_db_session(mock_db_engine):
+    """Fixture to mock out the OGDC API database. Yields a db session.
+
+    Uses an in-memory sqlite database instead of the live postgresql database.
+
+    Ensures required envvars are set:
+        * `OGDC_SECRET_KEY`
+    """
+    with Session(mock_db_engine) as session:
+        yield session
 
 
 @pytest.fixture(autouse=True)

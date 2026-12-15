@@ -19,7 +19,10 @@ from ogdc_runner.service.orders import (
 )
 
 
-def test_create_order_and_update_order_status(mock_db_session):
+def test_create_order_and_update_order_status(
+    mock_db_session,
+    mock_init_db,  # noqa: ARG001
+):
     order_id = create_order(
         session=mock_db_session,
         recipe_location="/test/location",
@@ -61,7 +64,10 @@ def _create_order_with_status(session: Session, order_status: OrderStatus) -> Or
     ],
 )
 def test_update_order_status_allowed_transition_is_applied(
-    mock_db_session, start_status, target_status
+    mock_db_session,
+    start_status,
+    target_status,
+    mock_init_db,  # noqa: ARG001
 ):
     order_id = _create_order_with_status(
         session=mock_db_session, order_status=start_status
@@ -91,7 +97,10 @@ def test_update_order_status_allowed_transition_is_applied(
     ],
 )
 def test_update_order_status_disallowed_transition_is_ignored(
-    mock_db_session, start_status, target_status
+    start_status,
+    target_status,
+    mock_db_session,
+    mock_init_db,  # noqa: ARG001
 ):
     order_id = _create_order_with_status(
         session=mock_db_session, order_status=start_status
@@ -109,7 +118,10 @@ def test_update_order_status_disallowed_transition_is_ignored(
     assert get_order_status(session=mock_db_session, order_id=order_id) == start_status
 
 
-def test_update_order_status_same_status_is_idempotent(mock_db_session):
+def test_update_order_status_same_status_is_idempotent(
+    mock_db_session,
+    mock_init_db,  # noqa: ARG001
+):
     shared_status = OrderStatus.RUNNING
     order_id = _create_order_with_status(
         session=mock_db_session, order_status=shared_status
@@ -127,7 +139,10 @@ def test_update_order_status_same_status_is_idempotent(mock_db_session):
     assert get_order_status(session=mock_db_session, order_id=order_id) == shared_status
 
 
-def test__get_order(mock_db_session):
+def test__get_order(
+    mock_db_session,
+    mock_init_db,  # noqa: ARG001
+):
     order_id = create_order(session=mock_db_session, recipe_location="/test/location")
 
     order_record = get_order(session=mock_db_session, order_id=order_id)
@@ -139,7 +154,10 @@ def test__get_order(mock_db_session):
         get_order(session=mock_db_session, order_id="does_not_exist")
 
 
-def test__submit_recipe_with_bad_recipe_location_sets_failed_message(mock_db_session):
+def test__submit_recipe_with_bad_recipe_location_sets_failed_message(
+    mock_db_session,
+    mock_init_db,  # noqa: ARG001
+):
     """Test that `_submit_recipe` updates the db status when an error staging the recipe is encountered."""
     bad_recipe_location = "/does/not/exist"
     order_id = create_order(
