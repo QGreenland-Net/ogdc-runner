@@ -57,9 +57,7 @@ def _publish_template_for_pvc(
     """
     # Create the recipe directory from inside the container
     output_dir = shlex.quote(f"/mnt/workflow/{recipe_config.id}")
-    command = (
-        f"mkdir -p {output_dir} && rsync --progress /input_dir/* {output_dir}/"
-    )
+    command = f"mkdir -p {output_dir} && rsync --progress /input_dir/* {output_dir}/"
     volume_mounts = [
         models.VolumeMount(
             name=OGDC_WORKFLOW_PVC.name,
