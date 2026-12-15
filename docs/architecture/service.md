@@ -41,6 +41,7 @@ existing model has been modified), use `alembic` to create a new database
 migration. For example:
 
 ```
+export ALEMBIC_CONFIG=src/ogdc_runner/service/migrations/alembic.ini
 alembic revision --autogenerate -m "Add new publication table"
 ```
 
@@ -50,13 +51,22 @@ an import to the `migrations/env.py` file so that its metadata is in the
 SQLModel context used by alembic.
 ```
 
-this will generate a new migration script with auto-generated commands to update
+This will generate a new migration script with auto-generated commands to update
 the database based on the new schema. Review this script carefully and test it
 locally to ensure the migration works as expected.
 
+```{note}
+Downgrades are NOT supported. This is to avoid the potential loss of
+data that might result from e.g., dropping a table. If you make a mistake with a
+migration, use a new revision to update the database with a fix instead of
+applying a downgrade operation.
+
+Destructive mistakes should be resolved by restoring from a database backup.
+```
+
 The migration will be automatically run when the service is deployed to the
 cluster as part of the service initialization via the
-{class}`ogdc_runner.service.db.init_db` function.
+{func}`ogdc_runner.service.db.init_db` function.
 
 ## Authentication
 
