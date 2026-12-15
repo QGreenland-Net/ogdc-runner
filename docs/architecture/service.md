@@ -40,7 +40,15 @@ If an update to the database schema has been made (e.g., a new model added or an
 existing model has been modified), use `alembic` to create a new database
 migration. For example:
 
+```{note}
+A local instance of the stack should be deployed so that alembic can communicate
+with your database.
 ```
+
+```
+export OGDC_DB_HOST=localhost
+export OGDC_DB_USERNAME=admin
+export OGDC_DB_PASSWORD=password
 export ALEMBIC_CONFIG=src/ogdc_runner/service/migrations/alembic.ini
 alembic revision --autogenerate -m "Add new publication table"
 ```
