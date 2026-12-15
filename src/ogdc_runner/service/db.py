@@ -66,6 +66,11 @@ def init_db() -> None:
     """Apply any pending database migrations."""
     logger.info("Ensuring database is ready on app startup...")
     # See: https://alembic.sqlalchemy.org/en/latest/api/commands.html
-    cfg = Config(str(ALEMBIC_INI))
-    command.upgrade(cfg, "head")
+    try:
+        cfg = Config(str(ALEMBIC_INI))
+        command.upgrade(cfg, "head")
+    except Exception as e:
+        err_msg = f"Failed to configure database: {e}"
+        logger.exception(err_msg)
+        raise e
     logger.info("Database tables are ready.")
