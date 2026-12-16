@@ -71,3 +71,21 @@ class OgdcStorageLinkExpired(OgdcRunnerException):
     """Exception raised when a correctly signed `/storage` link has expired."""
 
     pass
+
+
+class OgdcOrderError(OgdcRunnerException):
+    """Exception raised when there is a problem with an order."""
+
+    pass
+
+
+class OgdcOrderNotFound(OgdcOrderError):
+    """Exception raised when a specified order is not found."""
+
+    pass
+
+
+class OgdcRecipeStagingError(OgdcRunnerException):
+    """Exception raised when a recipe cannot be staged from its location."""
+
+    pass

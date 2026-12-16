@@ -1,5 +1,17 @@
 ## NEXT_VERSION
 
+- Add order_id label to each argo workflow submitted for a recipe.
+- Add `order` table to postgres database that tracks user-submitted recipe
+  executions as orders. `order` table contains information like `username`,
+  `recipe_id`, `publication_type`, `status`, and `status_message`. The order
+  status is updated throughout the OGDC recipe execution lifecycle (`Submitted`
+  -> `Running` -> `Succeeded` (or `Failed`).
+- Rename Workflows API endpoints from `/workflows/` -> `/orders/` to reflect new
+  order-based design.
+- Docker image now runs as a non-root user (UID 1001, GID 1004) instead of root.
+  Deployments must make mounted files (e.g. the OIDC client secret) readable by
+  that user, e.g. via the pod's `fsGroup`.
+
 ## v0.5.0
 
 - Configure the S3 client with generic `S3_ENDPOINT_URL`, `S3_BUCKET`,
@@ -10,7 +22,6 @@
 - Harden `/storage`: reject oversized `expires` values with `403`, refuse
   signing keys shorter than 32 characters or equal to `your-value-here` (`503`),
   and answer `503`/`502` for unconfigured/unreachable S3.
-- Refactor API endpoints to be RESTful
 
 ## v0.4.2 (2026-08-19)
 

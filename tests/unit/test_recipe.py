@@ -6,7 +6,8 @@ import pytest
 import requests
 from pydantic import ValidationError
 
-from ogdc_runner.recipe import get_recipe_config
+from ogdc_runner.exceptions import OgdcRecipeStagingError
+from ogdc_runner.recipe import get_recipe_config, stage_ogdc_recipe
 
 
 def test_get_recipe_config(test_shell_workflow_recipe_directory):
@@ -46,3 +47,9 @@ def test_get_recipe_config_url_validation_success(test_shell_workflow_recipe_dir
         )
 
     assert config.id == "test-ogdc-workflow"
+
+
+def test_stage_ogdc_recipe_raises_error_with_bad_recipe_location():
+    with pytest.raises(OgdcRecipeStagingError):
+        with stage_ogdc_recipe("/does/not/exist") as _staged_location:
+            pass

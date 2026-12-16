@@ -12,8 +12,22 @@ ENV API_ROOT_PATH="/"
 # libpq-dev is required for connecting to postgresql db
 RUN apt update && apt install -y wget rsync pip python3-venv libpq-dev zip netcdf-bin libnetcdf-dev git
 
+# set uid to 1001 (generic k8s pod user)
+# set guid to 1004 (datateam)
+ARG APP_UID=1001
+ARG APP_GID=1004
+RUN groupadd --gid ${APP_GID} ogdc \
+    && useradd --uid ${APP_UID} --gid ${APP_GID} --create-home --shell /bin/bash ogdc
+
 WORKDIR /ogdc_runner/
-COPY . /ogdc_runner
+COPY --chown=${APP_UID}:${APP_GID} . /ogdc_runner
+RUN chown ${APP_UID}:${APP_GID} /ogdc_runner
+
+# Workflow steps write to /input_dir and /output_dir at the filesystem root;
+# a non-root user can't create them at runtime, so pre-create them here.
+RUN mkdir -p /input_dir /output_dir && chown ${APP_UID}:${APP_GID} /input_dir /output_dir
+
+USER ${APP_UID}:${APP_GID}
 RUN python -m venv .venv && . ./.venv/bin/activate && pip install --editable .
 
 EXPOSE 8000

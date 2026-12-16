@@ -1,7 +1,7 @@
 # OGDC API v1 Design Guide
 
-This document is to outline the API design for version 1.0.0 of
-`ogdc-workflows`. The goal of the design is to follow RESTful best practices,
+This document is to outline the API design for version 1.0.0 of the OGDC's order
+and workflow system. The goal of the design is to follow RESTful best practices,
 including the use of resource-based URIs where endpoints are nouns, and standard
 HTTP methods (GET, POST, PUT, PATCH, DELETE) represent actions to perform on
 those nouns.
@@ -10,7 +10,11 @@ This API is a work in progress.
 
 ## Key Definitions
 
-- **workflow**: a schedulable job that is specified by a specific recipe
+- **order**: an order made by an authenticated user requesting that a data
+  transformation recipe be executed as argo workflow(s) orchestrated by the
+  `ogdc-runner` service.
+- **workflow**: a schedulable argo job that is orchestrated by the `ogdc-runner`
+  service based on a specific recipe
 - **recipe**: a specific configuration and parameterization of one or more
   executable templates, designed to be executed as a workflow. See
   [OGDC Recipes](../recipes.md).
@@ -21,22 +25,20 @@ This API is a work in progress.
 
 ## API Endpoints
 
-### 1. Workflows (`/workflows`)
+### 1. Orders (`/orders`)
 
 #### Implemented:
 
-- **`POST /workflows`**
-  - **Description:** Submits a new workflow for execution. (Replaces `/submit`).
+- **`POST /orders`**
+  - **Description:** Submits a new order for execution.
   - **Request Body:** `recipe_path` (str), `overwrite` (bool)
-  - **Response:** `message` (str), `recipe_workflow_name` (str)
-- **`GET /workflows/{recipe_workflow_name}`**
+  - **Response:** `message` (str), `order_id` (str)
+- **`GET /orders/{order_id}`**
   - **Description:** Retrieves the current status and high-level details of a
-    specific workflow. (Replaces `/status`)
-  - **Response:** `recipe_workflow_name` (str), `status` (str), `timestamp`,
-    `config/recipe`
-- **`GET /workflows/{recipe_workflow_name}/output`**
-  - **Description:** Retrieves access to the workflow's output. (Replaces
-    `/output`)
+    specific order.
+  - **Response:** `order_id` (str), `status` (str), `timestamp`,
+- **`GET /orders/{order_id}/output`**
+  - **Description:** Retrieves access to the order's output.
   - **Response:** `data_url` (str)
 
 #### Planned:
@@ -44,15 +46,15 @@ This API is a work in progress.
 These API endpoints require that we
 [Track recipe executions in db](https://github.com/QGreenland-Net/ogdc-runner/issues/148).
 
-- **`GET /workflows`**
-  - **Description:** Retrieves a list of workflows submitted by the user.
+- **`GET /orders`**
+  - **Description:** Retrieves a list of orders submitted by the user.
   - **Request Body:** limit, offset
-- **`GET /workflows/{recipe_workflow_name}/recipe`**
-  - **Description:** Retrieves the exact recipe used to execute the workflow
-    (e.g., `meta.yaml` + `recipe.sh`).
+- **`GET /orders/{order_id}/recipe`**
+  - **Description:** Retrieves the exact recipe used to execute the order (e.g.,
+    `meta.yaml` + `recipe.sh`).
 
-- **`DELETE /workflows/{recipe_workflow_name}`**
-  - **Description:** Cleanly cancels a pending or running workflow.
+- **`DELETE /orders/{order_id}`**
+  - **Description:** Cleanly cancels a pending or running order.
 
 ### 2. Recipes (`/recipes`)
 
@@ -73,9 +75,9 @@ queries and history retrieval. Requires
 - **`GET /recipes/{recipe_name}`**
   - **Description:** Retrieves the metadata, schema, and requirements for a
     specific recipe.
-- **`GET /recipes/{recipe_name}/workflows`**
-  - **Description:** Retrieves a history of workflows that have been executed
-    using this specific recipe.
+- **`GET /recipes/{recipe_name}/orders`**
+  - **Description:** Retrieves a history of orders that have been executed using
+    this specific recipe.
   - **Request Body:** limit, offset
 
 ### 3. System

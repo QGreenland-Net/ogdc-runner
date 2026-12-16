@@ -92,7 +92,18 @@ nitpick_ignore = [
     ("py:class", "list[dict[str"),
     ("py:class", "botocore.client.S3"),
     ("py:class", "botocore.client.BaseClient"),
+    ("py:class", "fastapi.BackgroundTasks"),
     ("py:class", "fastapi.responses.StreamingResponse"),
+    # Ignore NewType object
+    ("py:class", "ogdc_runner.service.orders.OrderId"),
+    ("py:class", "sqlmodel.orm.session.Session"),
+    ("py:class", "sqlmodel.main.SQLModel"),
+    ("py:class", "hera.workflows.models.Workflow"),
+]
+
+suppress_warnings = [
+    "sphinx_autodoc_typehints.guarded_import",
+    "sphinx_autodoc_typehints.forward_reference",
 ]
 
 autodoc_default_options = {
