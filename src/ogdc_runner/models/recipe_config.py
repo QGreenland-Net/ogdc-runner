@@ -262,13 +262,27 @@ class RecipeOutput(OgdcBaseModel):
     type: Literal["dataone", "temporary", "pvc"]
 
 
+ORCID_PATTERN = r"^https://orcid\.org/\d{4}-\d{4}-\d{4}-\d{3}[\dX]$"
+
+
+class DataOneCreator(OgdcBaseModel):
+    """A person credited as a creator of a new DataONE dataset."""
+
+    given_name: str
+    sur_name: str
+    orcid: str | None = Field(default=None, pattern=ORCID_PATTERN)
+    email: str | None = None
+
+
 class DataOneRecipeOutput(RecipeOutput):
     """DataONE output configuration.
 
-    Recipe outputs will be published to a DataONE dataset.
+    Recipe outputs will be published to a DataONE dataset. Either as a new version
+    of an existing dataset (update) or as a new datasate dervide from a DataONE input (new).
     """
 
     type: Literal["dataone"] = "dataone"
+    mode: Literal["new", "update"] = "update"
     dataone_id: str = "TODO"
 
 
