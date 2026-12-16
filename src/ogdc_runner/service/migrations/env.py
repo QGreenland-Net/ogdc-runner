@@ -3,6 +3,8 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
+from loguru import logger
+from sqlalchemy import text
 from sqlmodel import SQLModel
 
 from ogdc_runner.service import (
@@ -32,8 +34,32 @@ target_metadata = SQLModel.metadata
 # ... etc.
 
 
+# Postgres advisory lock takes a bigint as an identifier. This converts "OGDC"
+# into the integer 1330070595.
+MIGRATION_LOCK_ID: int = int.from_bytes(b"OGDC", "big")
+
+
 def run_migrations_online() -> None:
     with db.get_engine().begin() as connection:
+        is_postgres = connection.dialect.name == "postgresql"
+        if is_postgres:
+            # Obtain a transaction-scoped advisory lock to guard against
+            # replicas attempting to perform the same migration in
+            # parallel. Blocks until any other holder commits or rolls back, and
+            # is released automatically at the end of this transaction
+            # (including on failure).
+            # At writing, OGDC service only has a single replica, so this is
+            # unlikely to be necessary, but this serves as a risk mitigation in
+            # case we adjust the replica count in the future.
+            logger.info(
+                f"Alembic migration is obtaining pg_advisory_xact_lock with ID: {MIGRATION_LOCK_ID}"
+            )
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:id)"), {"id": MIGRATION_LOCK_ID}
+            )
+            logger.info(
+                f"Alembic migration obtained pg_advisory_xact_lock with ID: {MIGRATION_LOCK_ID}"
+            )
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
