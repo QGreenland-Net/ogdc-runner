@@ -90,6 +90,7 @@ def test_create_new_order_async_with_submit_recipe_failure(
 def test_get_order_details(
     mock_db_session,
     test_shell_workflow_recipe_directory,
+    mock_init_db,  # noqa: ARG001
 ):
     test_order_id = create_order(
         session=mock_db_session,

@@ -21,9 +21,66 @@ The FastAPI application and API routes are defined in
 ## Database
 
 The OGDC service API uses a postgresql database to serve as persistent storage
-of user information and (eventually) recipe status information.
+of user information and order status information.
 
-See {mod}`ogdc_runner.service.db` for details.
+See {mod}`ogdc_runner.service.db` and {mod}`ogdc_runner.service.orders` for
+details.
+
+### Database Schema and migrations
+
+The OGDC database schema is defined via
+[SQLModel](https://sqlmodel.tiangolo.com/) (e.g., see
+{class}`ogdc_runner.service.orders.Order`, which defines the `order` table.).
+
+Database initialization and updates to the schema are performed by
+[alembic](https://alembic.sqlalchemy.org/en/latest/). Alembic configuration and
+migration scripts can be found in {mod}`ogdc_runner.service.migrations`.
+
+If an update to the database schema has been made (e.g., a new model added or an
+existing model has been modified), use `alembic` to create a new database
+migration. For example:
+
+```{note}
+A local instance of the stack should be deployed so that alembic can communicate
+with your database.
+```
+
+```
+export OGDC_DB_HOST=localhost
+export OGDC_DB_USERNAME=admin
+export OGDC_DB_PASSWORD=password
+export ALEMBIC_CONFIG=src/ogdc_runner/service/migrations/alembic.ini
+alembic revision --autogenerate -m "Add new publication table"
+```
+
+```{note}
+If you define new database models in a new python module, be sure to add it as
+an import to the `migrations/env.py` file so that its metadata is in the
+SQLModel context used by alembic.
+```
+
+```{note}
+Autogenerate only considers tables defined by our models, because the database
+is shared with other applications. Removing a model will not generate a
+`drop_table`; add it by hand to the new revision.
+```
+
+This will generate a new migration script with auto-generated commands to update
+the database based on the new schema. Review this script carefully and test it
+locally to ensure the migration works as expected.
+
+```{note}
+Downgrades are NOT supported. This is to avoid the potential loss of
+data that might result from e.g., dropping a table. If you make a mistake with a
+migration, use a new revision to update the database with a fix instead of
+applying a downgrade operation.
+
+Destructive mistakes should be resolved by restoring from a database backup.
+```
+
+The migration will be automatically run when the service is deployed to the
+cluster as part of the service initialization via the
+{func}`ogdc_runner.service.db.init_db` function.
 
 ## Authentication
 

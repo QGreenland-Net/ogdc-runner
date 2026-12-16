@@ -104,6 +104,7 @@ def docs(session: nox.Session) -> None:
         session.run(
             "sphinx-autobuild",
             *shared_args,
+            env={"ACCESS_MODE": "open"},
         )
     else:
         session.run("sphinx-build", "--keep-going", *shared_args)
