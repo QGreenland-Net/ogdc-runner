@@ -99,6 +99,7 @@ nitpick_ignore = [
     ("py:class", "sqlmodel.orm.session.Session"),
     ("py:class", "sqlmodel.main.SQLModel"),
     ("py:class", "hera.workflows.models.Workflow"),
+    ("py:class", "sqlalchemy.sql.schema.SchemaItem"),
 ]
 
 suppress_warnings = [
