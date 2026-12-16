@@ -62,7 +62,7 @@ def _compare_schema_metadata(
         "compare_type": True,
     }
     if include_object is not None:
-        migration_opts["include_object"] = include_ogdc_objects
+        migration_opts["include_object"] = include_object
 
     with engine.connect() as conn:
         ctx = MigrationContext.configure(
