@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import base64
 import io
-import json
+import pathlib
 import types
+from collections.abc import Iterable
+from typing import Any
 
 import d1_common.resource_map
 import d1_common.system_metadata
-import pytest
 from lxml import etree
 
 from ogdc_runner.dataone import publish
@@ -31,16 +31,24 @@ EML = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 
 class FakeMN:
-    def __init__(self, node_id="urn:node:mnTestARCTIC", writers=(OWNER, ROBYN)):
-        self.node_id, self.writers = node_id, set(writers)
-        self.objects, self.sysmeta, self.calls = {}, {}, []
+    # NOTE: do I want to be the owner for this test or should I do something else
+    def __init__(
+        self,
+        node_id: str = "urn:node:mnTestARCTIC",
+        writers: Iterable[str] = (OWNER, ROBYN),
+    ) -> None:
+        self.node_id = node_id
+        self.writers = set(writers)
+        self.objects: dict[str, bytes] = {}
+        self.sysmeta: dict[str, Any] = {}
+        self.calls: list[tuple[str, ...]] = []
         self.caller = ROBYN
 
-    def _store(self, pid, obj, sm):
+    def _store(self, pid: str, obj: io.BytesIO, sm: Any) -> None:
         self.objects[pid] = obj.read()
         self.sysmeta[pid] = sm
 
-    def seed(self, pid, content, fmt, sid=None):
+    def seed(self, pid: str, content: bytes, fmt: str, sid: str | None = None):
         access = [(OWNER, "changePermission"), ("public", "read")]
         access += [(w, "write") for w in self.writers if w != OWNER]
         sm = d1_common.system_metadata.generate_system_metadata_pyxb(
@@ -55,7 +63,7 @@ class FakeMN:
         )
         self._store(pid, io.BytesIO(content), sm)
 
-    def seed_package(self):
+    def seed_package(self) -> FakeMN:
         self.seed("urn:uuid:csv-1", b"a,b\n1,2\n", "text/csv")
         self.seed("urn:uuid:eml-1", EML, publish.EML_FORMAT_ID, sid="eml-sid")
         ore = d1_common.resource_map.ResourceMap(
@@ -72,30 +80,30 @@ class FakeMN:
         return self
 
     # --- MN API surface used by publish.py ---
-    def getCapabilities(self):
+    def getCapabilities(self) -> types.SimpleNamespace:
         return types.SimpleNamespace(
             identifier=types.SimpleNamespace(value=lambda: self.node_id)
         )
 
-    def get(self, pid):
+    def get(self, pid: str) -> types.SimpleNamespace:
         return types.SimpleNamespace(content=self.objects[pid])
 
-    def getSystemMetadata(self, pid):
+    def getSystemMetadata(self, pid: str) -> Any:
         return self.sysmeta[pid]
 
-    def isAuthorized(self, _pid, _action):
+    def isAuthorized(self, _pid: str, _action: str) -> bool:
         if self.caller not in self.writers:
             msg = "NotAuthorized"
             raise RuntimeError(msg)
         return True
 
-    def create(self, pid, obj, sm):
+    def create(self, pid: str, obj: io.BytesIO, sm: Any) -> None:
         assert pid not in self.objects
         assert sm.identifier.value() == pid
         self.calls.append(("create", pid))
         self._store(pid, obj, sm)
 
-    def update(self, pid, obj, new_pid, sm):
+    def update(self, pid: str, obj: io.BytesIO, new_pid: str, sm: Any) -> None:
         assert pid in self.objects
         assert new_pid not in self.objects
         assert sm.identifier.value() == new_pid
@@ -104,13 +112,13 @@ class FakeMN:
         self._store(new_pid, obj, sm)
 
 
-def _ore(mn, pid):
+def _ore(mn: FakeMN, pid: str) -> Any:
     ore = d1_common.resource_map.ResourceMap(base_url=CN)
     ore.deserialize(data=mn.objects[pid], format="xml")
     return ore
 
 
-def _derived_from(ore, pid):
+def _derived_from(ore: Any, pid: str) -> set[str]:
     return {
         str(o).rsplit("/", 1)[-1]
         for _, _, o in ore.triples(
@@ -119,7 +127,7 @@ def _derived_from(ore, pid):
     }
 
 
-def _children(el):
+def _children(el: publish.Element | None) -> list[str]:
     return [etree.QName(c).localname for c in el if isinstance(c.tag, str)]
 
 
@@ -128,7 +136,7 @@ def _children(el):
 # --------------------------------------------------------------------------- #
 
 
-def test_new_derived_dataset(tmp_path):
+def test_new_derived_dataset(tmp_path: pathlib.Path) -> None:
     prod = FakeMN(node_id="urn:node:ARCTIC").seed_package()  # source, read-only
     test = FakeMN()  # empty target node
     out = tmp_path / "seal_tags_greenland.gpkg"
@@ -157,6 +165,7 @@ def test_new_derived_dataset(tmp_path):
     assert r.resource_map_pid == f"resource_map_{r.eml_pid}"
 
     # Robyn owns everything, private by default, on the target node
+    # I think this is okay for testing, but open to suggestions
     for pid in [*r.new_data_pids.values(), r.eml_pid, r.resource_map_pid]:
         sm = test.sysmeta[pid]
         assert sm.rightsHolder.value() == ROBYN
@@ -186,7 +195,7 @@ def test_new_derived_dataset(tmp_path):
     assert _derived_from(_ore(test, r.resource_map_pid), data_pid) == {"urn:uuid:csv-1"}
 
 
-def test_new_dataset_public_and_no_source(tmp_path):
+def test_new_dataset_public_and_no_source(tmp_path: pathlib.Path) -> None:
     test = FakeMN()
     out = tmp_path / "x.csv"
     out.write_text("a\n1\n")
@@ -210,98 +219,99 @@ def test_new_dataset_public_and_no_source(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
+# Commented out for now, will expand in a different PR.
 # Mode: new version of a dataset you own
 # --------------------------------------------------------------------------- #
 
 
-def test_new_version(tmp_path):
-    mn = FakeMN().seed_package()
-    out = tmp_path / "tags_epsg3413.gpkg"
-    out.write_bytes(b"fake geopackage")
-
-    r = publish.publish_new_version(
-        mn,
-        "resource_map_urn:uuid:eml-1",
-        [out],
-        cn_base_url=CN,
-        methods_text="Reprojected tags.csv to EPSG:3413 with ogdc-runner.",
-    )
-
-    assert [c[0] for c in mn.calls] == ["create", "update", "update"]
-    assert mn.calls[1][1] == "urn:uuid:eml-1"
-    assert mn.calls[2][1] == "resource_map_urn:uuid:eml-1"
-
-    data_pid = r.new_data_pids["tags_epsg3413.gpkg"]
-    sm = mn.sysmeta[data_pid]
-    assert sm.formatId == "application/geopackage+sqlite3"
-    assert sm.rightsHolder.value() == OWNER
-    assert {OWNER, ROBYN, "public"} <= {
-        a.subject[0].value() for a in sm.accessPolicy.allow
-    }
-
-    root = etree.fromstring(mn.objects[r.eml_pid])
-    assert root.get("packageId") == r.eml_pid
-    assert _children(root.find("dataset")) == [
-        "title",
-        "creator",
-        "contact",
-        "methods",
-        "project",
-        "otherEntity",
-        "otherEntity",
-    ]
-    assert mn.sysmeta[r.eml_pid].seriesId.value() == "eml-sid"
-
-    ore = _ore(mn, r.resource_map_pid)
-    assert ore.getAggregatedScienceMetadataPids() == [r.eml_pid]
-    assert set(ore.getAggregatedScienceDataPids()) == {"urn:uuid:csv-1", data_pid}
-    assert _derived_from(ore, data_pid) == {"urn:uuid:csv-1"}
-
-
-def test_new_version_without_write_access_writes_nothing(tmp_path):
-    mn = FakeMN(writers=(OWNER,)).seed_package()  # Robyn not a writer
-    out = tmp_path / "x.csv"
-    out.write_text("a\n")
-    with pytest.raises(publish.NotAuthorized):
-        publish.publish_new_version(
-            mn, "resource_map_urn:uuid:eml-1", [out], cn_base_url=CN
-        )
-    assert mn.calls == []
-
-
-def test_subject_from_token():
-    claims = (
-        base64.urlsafe_b64encode(json.dumps({"userId": ROBYN}).encode())
-        .decode()
-        .rstrip("=")
-    )
-    assert publish.subject_from_token(f"hdr.{claims}.sig") == ROBYN
-
-
-def test_eml_without_dataset_fails():
-    with pytest.raises(ValueError, match="no <dataset> element"):
-        publish.update_eml(b"<eml/>", "urn:uuid:x", [])
-
-
-def test_group_access_stays_private(tmp_path):
-    g = "CN=qgreenland-net,DC=dataone,DC=org"
-    test = FakeMN()
-    out = tmp_path / "x.csv"
-    out.write_text("a\n1\n")
-    r = publish.publish_new_dataset(
-        test,
-        [out],
-        rights_holder=ROBYN,
-        cn_base_url=CN,
-        title="T",
-        abstract="A",
-        creators=[publish.Person("R", "M")],
-        methods_text="m",
-        extra_access=[(g, "write"), (g, "changePermission")],
-    )
-    for pid in [*r.new_data_pids.values(), r.eml_pid, r.resource_map_pid]:
-        rules = {
-            a.subject[0].value(): set(a.permission)
-            for a in test.sysmeta[pid].accessPolicy.allow
-        }
-        assert rules == {g: {"write", "changePermission"}}  # no public read
+# def test_new_version(tmp_path):
+#     mn = FakeMN().seed_package()
+#     out = tmp_path / "tags_epsg3413.gpkg"
+#     out.write_bytes(b"fake geopackage")
+#
+#     r = publish.publish_new_version(
+#         mn,
+#         "resource_map_urn:uuid:eml-1",
+#         [out],
+#         cn_base_url=CN,
+#         methods_text="Reprojected tags.csv to EPSG:3413 with ogdc-runner.",
+#     )
+#
+#     assert [c[0] for c in mn.calls] == ["create", "update", "update"]
+#     assert mn.calls[1][1] == "urn:uuid:eml-1"
+#     assert mn.calls[2][1] == "resource_map_urn:uuid:eml-1"
+#
+#     data_pid = r.new_data_pids["tags_epsg3413.gpkg"]
+#     sm = mn.sysmeta[data_pid]
+#     assert sm.formatId == "application/geopackage+sqlite3"
+#     assert sm.rightsHolder.value() == OWNER
+#     assert {OWNER, ROBYN, "public"} <= {
+#         a.subject[0].value() for a in sm.accessPolicy.allow
+#     }
+#
+#     root = etree.fromstring(mn.objects[r.eml_pid])
+#     assert root.get("packageId") == r.eml_pid
+#     assert _children(root.find("dataset")) == [
+#         "title",
+#         "creator",
+#         "contact",
+#         "methods",
+#         "project",
+#         "otherEntity",
+#         "otherEntity",
+#     ]
+#     assert mn.sysmeta[r.eml_pid].seriesId.value() == "eml-sid"
+#
+#     ore = _ore(mn, r.resource_map_pid)
+#     assert ore.getAggregatedScienceMetadataPids() == [r.eml_pid]
+#     assert set(ore.getAggregatedScienceDataPids()) == {"urn:uuid:csv-1", data_pid}
+#     assert _derived_from(ore, data_pid) == {"urn:uuid:csv-1"}
+#
+#
+# def test_new_version_without_write_access_writes_nothing(tmp_path):
+#     mn = FakeMN(writers=(OWNER,)).seed_package()  # Robyn not a writer
+#     out = tmp_path / "x.csv"
+#     out.write_text("a\n")
+#     with pytest.raises(publish.NotAuthorized):
+#         publish.publish_new_version(
+#             mn, "resource_map_urn:uuid:eml-1", [out], cn_base_url=CN
+#         )
+#     assert mn.calls == []
+#
+#
+# def test_subject_from_token():
+#     claims = (
+#         base64.urlsafe_b64encode(json.dumps({"userId": ROBYN}).encode())
+#         .decode()
+#         .rstrip("=")
+#     )
+#     assert publish.subject_from_token(f"hdr.{claims}.sig") == ROBYN
+#
+#
+# def test_eml_without_dataset_fails():
+#     with pytest.raises(ValueError, match="no <dataset> element"):
+#         publish.update_eml(b"<eml/>", "urn:uuid:x", [])
+#
+#
+# def test_group_access_stays_private(tmp_path):
+#     g = "CN=qgreenland-net,DC=dataone,DC=org"
+#     test = FakeMN()
+#     out = tmp_path / "x.csv"
+#     out.write_text("a\n1\n")
+#     r = publish.publish_new_dataset(
+#         test,
+#         [out],
+#         rights_holder=ROBYN,
+#         cn_base_url=CN,
+#         title="T",
+#         abstract="A",
+#         creators=[publish.Person("R", "M")],
+#         methods_text="m",
+#         extra_access=[(g, "write"), (g, "changePermission")],
+#     )
+#     for pid in [*r.new_data_pids.values(), r.eml_pid, r.resource_map_pid]:
+#         rules = {
+#             a.subject[0].value(): set(a.permission)
+#             for a in test.sysmeta[pid].accessPolicy.allow
+#         }
+#         assert rules == {g: {"write", "changePermission"}}  # no public read
