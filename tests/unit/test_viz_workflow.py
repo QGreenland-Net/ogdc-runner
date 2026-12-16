@@ -10,10 +10,13 @@ import pytest
 from ogdc_runner.constants import MAX_PARALLEL_LIMIT
 from ogdc_runner.exceptions import OgdcInvalidRecipeConfig
 from ogdc_runner.models.recipe_config import (
+    DataOneRecipeOutput,
     ParallelConfig,
     PvcMountInput,
+    PvcRecipeOutput,
     RecipeConfig,
     RecipeInput,
+    TemporaryRecipeOutput,
     UrlInput,
     VizWorkflow,
 )
@@ -461,3 +464,50 @@ def test_parallel_viz_pvc_can_start_at_webtiles(monkeypatch, tmp_path, mock_orde
         mount["name"] for mount in web_tile_template["script"]["volumeMounts"]
     }
     assert "input-pvc-ogdc-test-pvc" in web_tile_mounts
+
+
+def test_viz_workflow_raises_error_output_not_pvc():
+    """Tests that a viz workflow config with an `output` other than `pvc` fails."""
+
+    # PVC output type works.
+    config = RecipeConfig(
+        name="A viz workflow with default config",
+        workflow=VizWorkflow(
+            config_file=None,
+        ),
+        input=RecipeInput(
+            params=[
+                UrlInput(
+                    value="https://example.com/path/to/data.gpkg",
+                    type="url",
+                ),
+            ],
+        ),
+        recipe_directory=Path("/foo/"),
+        output=PvcRecipeOutput(),
+    )
+
+    assert config is not None
+
+    # Other output types do not.
+    for output_type in (TemporaryRecipeOutput, DataOneRecipeOutput):
+        with pytest.raises(
+            TypeError,
+            match=r"Recipes with the `visualization` type workflow only support PVC output.",
+        ):
+            RecipeConfig(
+                name="A viz workflow with default config",
+                workflow=VizWorkflow(
+                    config_file=None,
+                ),
+                input=RecipeInput(
+                    params=[
+                        UrlInput(
+                            value="https://example.com/path/to/data.gpkg",
+                            type="url",
+                        ),
+                    ],
+                ),
+                recipe_directory=Path("/foo/"),
+                output=output_type(),
+            )
