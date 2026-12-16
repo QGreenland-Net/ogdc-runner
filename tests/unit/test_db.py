@@ -64,13 +64,14 @@ def _create_order_with_status(session: Session, order_status: OrderStatus) -> Or
     ],
 )
 def test_update_order_status_allowed_transition_is_applied(
-    mock_db_session,
     start_status,
     target_status,
+    mock_db_session,
     mock_init_db,  # noqa: ARG001
 ):
     order_id = _create_order_with_status(
-        session=mock_db_session, order_status=start_status
+        session=mock_db_session,
+        order_status=start_status,
     )
 
     assert (
@@ -103,7 +104,8 @@ def test_update_order_status_disallowed_transition_is_ignored(
     mock_init_db,  # noqa: ARG001
 ):
     order_id = _create_order_with_status(
-        session=mock_db_session, order_status=start_status
+        session=mock_db_session,
+        order_status=start_status,
     )
 
     assert (
@@ -124,7 +126,8 @@ def test_update_order_status_same_status_is_idempotent(
 ):
     shared_status = OrderStatus.RUNNING
     order_id = _create_order_with_status(
-        session=mock_db_session, order_status=shared_status
+        session=mock_db_session,
+        order_status=shared_status,
     )
 
     assert (
