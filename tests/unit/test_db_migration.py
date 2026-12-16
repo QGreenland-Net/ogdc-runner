@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import sqlalchemy as sa
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
@@ -8,7 +11,7 @@ from alembic.script import ScriptDirectory
 from sqlmodel import SQLModel
 
 from ogdc_runner.service import db
-from ogdc_runner.service.migrations import ALEMBIC_INI
+from ogdc_runner.service.migrations import ALEMBIC_INI, include_ogdc_objects
 
 
 def _alembic_head() -> str:
@@ -51,9 +54,40 @@ def test_existing_db_is_updated_with_alembic_metadata(
     assert _alembic_current_revision(mock_db_engine) == _alembic_head()
 
 
+def _compare_schema_metadata(
+    engine,
+    include_object: Callable | None = include_ogdc_objects,  # type: ignore[type-arg]
+):
+    migration_opts: dict[str, Any] = {
+        "compare_type": True,
+    }
+    if include_object is not None:
+        migration_opts["include_object"] = include_ogdc_objects
+
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(
+            conn,
+            opts=migration_opts,
+        )
+        return compare_metadata(ctx, SQLModel.metadata)
+
+
 def test_migrations_match_models(mock_db_engine):
     """Test that init DB's migration has metadata identical to what we define in SQModel."""
     db.init_db()
-    with mock_db_engine.connect() as conn:
-        ctx = MigrationContext.configure(conn, opts={"compare_type": True})
-        assert compare_metadata(ctx, SQLModel.metadata) == []
+    assert _compare_schema_metadata(mock_db_engine) == []
+
+
+def test_autogenerate_ignores_tables_not_owned_by_ogdc(mock_db_engine):
+    """Tables from other apps sharing the DB (e.g., Argo) must not be dropped."""
+    with mock_db_engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE argo_foo (id INTEGER PRIMARY KEY)"))
+    db.init_db()
+
+    assert _compare_schema_metadata(mock_db_engine) == []
+
+    # When include_object is not provided, `remove_table` is present. This is
+    # the default behavior and not what we expect.
+    diff = _compare_schema_metadata(mock_db_engine, include_object=None)
+    assert len(diff) > 0
+    assert any(op[0] == "remove_table" for op in diff)

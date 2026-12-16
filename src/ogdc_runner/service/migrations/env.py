@@ -3,13 +3,13 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy.schema import SchemaItem
 from sqlmodel import SQLModel
 
 from ogdc_runner.service import (
     db,
     orders,  # noqa: F401  (registers models)
 )
+from ogdc_runner.service.migrations import include_ogdc_objects
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -30,29 +30,6 @@ target_metadata = SQLModel.metadata
 # can be acquired:
 # my_important_option = config.get_main_option("my_important_option")
 # ... etc.
-
-
-def include_ogdc_objects(
-    _obj: SchemaItem,
-    _name: str | None,
-    type_: str,
-    reflected: bool,
-    compare_to: SchemaItem | None,
-) -> bool:
-    """Restrict Alembic autogenerate to tables defined by OGDC SQLModel metadata.
-
-    The database is shared with other applications (e.g., Argo's archive
-    tables). A table that exists in the database (`reflected`) but has no
-    matching model (`compare_to is None`) would otherwise be picked up as
-    "removed" and a `drop_table` would be generated for it, so we ignore it.
-
-    Only tables are filtered. Columns, indexes, and constraints on our own
-    tables are still compared normally. Note that this also means deleting a
-    model will not auto-generate a `drop_table`; write that migration by hand.
-    """
-    if type_ == "table" and reflected and compare_to is None:
-        return False
-    return True
 
 
 def run_migrations_offline() -> None:
