@@ -283,7 +283,45 @@ class DataOneRecipeOutput(RecipeOutput):
 
     type: Literal["dataone"] = "dataone"
     mode: Literal["new", "update"] = "update"
-    dataone_id: str = "TODO"
+
+    # mode: update
+    dataone_id: str | None = Field(
+        default=None,
+        description="Resource map PID of the dataset to add a new version to.",
+    )
+
+    # mode: new
+    title: str | None = None
+    abstract: str | None = None
+    creators: list[DataOneCreator] = Field(
+        default_factory=list,
+        # TODO: figure out what the credit should be.
+        description="If empty, the dataset is credited to QGreenland-Net",
+    )
+    keywords: list[str] = Field(default_factory=lambda: ["QGreendland-Net"])
+
+    # both modes
+    public: bool = False
+
+    @model_validator(mode="after")
+    def validate_mode_fields(self) -> DataOneRecipeOutput:
+        if self.mode == "update":
+            if not self.dataone_id:
+                error_msg = "`dataone_id` is required when mode is update"
+                raise ValueError(error_msg)
+            new_only = [f for f in ("title", "abstract") if getattr(self, f)]
+            if new_only:
+                error_msg = f"{new_only} only apply when mode is new"
+                raise ValueError(error_msg)
+        if self.mode == "new":
+            if self.dataone_id:
+                error_msg = "`dataone_id` only applies when mode is update"
+                raise ValueError(error_msg)
+            missing = [f for f in ("title", "abstract") if not getattr(self, f)]
+            if missing:
+                error_msg = f"{missing} only apply when mode is new"
+                raise ValueError(error_msg)
+        return self
 
 
 class TemporaryRecipeOutput(RecipeOutput):
