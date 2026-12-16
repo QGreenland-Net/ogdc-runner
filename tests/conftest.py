@@ -56,12 +56,6 @@ def mock_db_engine(monkeypatch):
     def mock_get_engine():
         return engine
 
-    # TODO: this should be set elsewhere?
-    monkeypatch.setenv(
-        "OGDC_SECRET_KEY",
-        "2ae25b5398824129235724f243811d7a335a98339abe4630e4e27d25e4f144a2",
-    )
-
     monkeypatch.setattr(db, "get_engine", mock_get_engine)
 
     yield engine
