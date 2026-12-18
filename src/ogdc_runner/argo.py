@@ -20,6 +20,7 @@ from hera.workflows import (
 )
 from loguru import logger
 
+from ogdc_runner.constants import TEMPORARY_OUTPUT_TTL
 from ogdc_runner.exceptions import OgdcInvalidRecipeConfig, OgdcWorkflowExecutionError
 from ogdc_runner.models.recipe_config import PvcMountInput, RecipeConfig
 from ogdc_runner.service.orders import OrderId
@@ -472,8 +473,8 @@ def submit_workflow(workflow: Workflow) -> str:
     return workflow_name
 
 
-def _update_status_template(order_id: str) -> Container:
-    """Template for updating the Order's status when Argo's Workflow exit lifecycle hook fires.
+def _finalize_order_template(order_id: str) -> Container:
+    """Template for finalizing the order when Argo's Workflow exit lifecycle hook fires.
 
     Requires access to database secrets `OGDC_DB_USERNAME` and
     `OGDC_DB_PASSWORD` in `{release_name}-db-postgres-secrets` and
@@ -484,8 +485,8 @@ def _update_status_template(order_id: str) -> Container:
     """
     release_name = os.environ.get("RELEASE_NAME", "qgnet-ogdc")
     return Container(
-        name="update-order-status",
-        command=[".venv/bin/python", "-m", "ogdc_runner.service.update_order_status"],
+        name="finalize-order",
+        command=[".venv/bin/python", "-m", "ogdc_runner.service.finalize_order_cli"],
         args=["--order-id", order_id, "--workflow-status", "{{workflow.status}}"],
         env=[
             SecretEnv(
@@ -608,8 +609,8 @@ def OgdcRecipeWorkflow(
         "ogdc/recipe-id": recipe_config.id,
     }
 
-    # Update the order's status with lifecycle hooks.
-    status_template = _update_status_template(order_id=order_id)
+    # Finalize the order with lifecycle hooks.
+    finalize_template = _finalize_order_template(order_id=order_id)
     hooks = {
         **kwargs.pop("hooks", {}),
         # NOTE: use of the "running" lifecycle hook causes issues, so it is not
@@ -621,11 +622,11 @@ def OgdcRecipeWorkflow(
         # retries/multiple runs, even though no clear errors occur (I see status
         # updated to "running", and pods exit successfully).Having Python
         # directly update the status appears to work fine.
-        "exit": workflow_models.LifecycleHook(template=status_template.name),
+        "exit": workflow_models.LifecycleHook(template=finalize_template.name),
     }
     templates = [
         *kwargs.pop("templates", []),
-        status_template,
+        finalize_template,
     ]
 
     workflow_kwargs = {
@@ -646,7 +647,7 @@ def OgdcRecipeWorkflow(
         # Sufficient time should be provided to allow users to download
         # outputs if they are of the "temporary" type (7 days)
         ttl_strategy = models.TTLStrategy(
-            seconds_after_success=60 * 60 * 24 * 7,
+            seconds_after_success=int(TEMPORARY_OUTPUT_TTL.total_seconds()),
         )
         workflow_kwargs["ttl_strategy"] = ttl_strategy
 

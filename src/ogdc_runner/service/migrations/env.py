@@ -10,6 +10,7 @@ from sqlmodel import SQLModel
 from ogdc_runner.service import (
     db,
     orders,  # noqa: F401  (registers models)
+    published_outputs,  # noqa: F401  (registers models)
 )
 from ogdc_runner.service.migrations import include_ogdc_objects
 

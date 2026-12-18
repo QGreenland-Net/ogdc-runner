@@ -12,6 +12,7 @@ from sqlmodel import SQLModel
 
 from ogdc_runner.service import db
 from ogdc_runner.service.migrations import ALEMBIC_INI, include_ogdc_objects
+from ogdc_runner.service.orders import Order
 
 
 def _alembic_head() -> str:
@@ -41,15 +42,21 @@ def test_fresh_db_is_created_from_scratch(
 def test_existing_db_is_updated_with_alembic_metadata(
     mock_db_engine,
 ):
-    SQLModel.metadata.create_all(mock_db_engine)
+    # Create the Order table to simulate an existing db with just the `orders` table.
+    SQLModel.metadata.create_all(
+        mock_db_engine,
+        tables=[Order.__table__],  # type: ignore[attr-defined]
+    )
 
     tables = set(sa.inspect(mock_db_engine).get_table_names())
     assert "order" in tables
     assert "alembic_version" not in tables
 
+    # `init_db` should now create any other tables including the alembic metadata tables.
     db.init_db()
     tables = set(sa.inspect(mock_db_engine).get_table_names())
     assert "order" in tables
+    assert "published_output" in tables
     assert "alembic_version" in tables
     assert _alembic_current_revision(mock_db_engine) == _alembic_head()
 
