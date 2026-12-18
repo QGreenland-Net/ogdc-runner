@@ -37,7 +37,12 @@ from ogdc_runner.models.recipe_config import (
     TemporaryRecipeOutput,
 )
 from ogdc_runner.service.db import get_db_session
-from ogdc_runner.service.orders import Order, OrderId, get_published_order_for_recipe
+from ogdc_runner.service.orders import OrderId
+from ogdc_runner.service.published_outputs import (
+    PublishedOutput,
+    get_published_output_record,
+    remove_published_output_record,
+)
 from ogdc_runner.storage_links import build_signed_url
 
 
@@ -160,23 +165,24 @@ def remove_existing_published_data(
     wait_for_workflow_completion(workflow_name)
 
 
-def check_for_existing_published_order(
+def check_for_existing_published_output(
     *,
     recipe_config: RecipeConfig,
-) -> Order | None:
-    """Check the database for orders that have already published data for the given recipe.
+) -> PublishedOutput | None:
+    """Check the database for publications that are already active for the given recipe.
 
-    Returns `Order` object if data have already been published for
+    Returns `PublishedOutput` object if data have already been published for
     the given recipe, otherwise `None`.
     """
     # Query the database to find out if a given recipe has already been published.
     with get_db_session() as session:
-        order = get_published_order_for_recipe(
+        published_output = get_published_output_record(
             session=session,
-            recipe_config=recipe_config,
+            recipe_id=recipe_config.id,
+            output_type=recipe_config.output.type,
         )
 
-        return order
+        return published_output
 
 
 def data_already_published(
@@ -184,15 +190,17 @@ def data_already_published(
     recipe_config: RecipeConfig,
     order_id: OrderId,
     overwrite: bool,
-) -> Order | None:
+) -> PublishedOutput | None:
     """Check for the existence of published data for the given
     recipe and optionally remove it.
 
-    If `overwrite=True`, this function will remove any existing published data
-    for the provided recipe.
+    If `overwrite=True`, this function will always return `None` so submissions
+    can proceed. For recipes with a PVC output type, the data are removed and
+    the publication record deleted. Temporary outputs are left to be updated by
+    the next successful order completion.
 
-    Returns an `Order` object if data have already been published for
-    the given recipe, otherwise `None`.
+    If `overwrite=False`, returns a `PublishedOutput` object if data have
+    already been published for the given recipe.
     """
     if overwrite:
         if isinstance(recipe_config.output, TemporaryRecipeOutput):
@@ -201,18 +209,28 @@ def data_already_published(
             )
             return None
 
-        # If `overwrite` is True, remove the existing data and return `False`.
+        # Now remove the existing data
         remove_existing_published_data(
             recipe_config=recipe_config,
             order_id=order_id,
         )
+
+        # Cleanup the publication record after successful cleanup of published
+        # data.
+        with get_db_session() as session:
+            remove_published_output_record(
+                session=session,
+                output_type=recipe_config.output.type,
+                recipe_id=recipe_config.id,
+            )
+
         return None
 
-    published_order = check_for_existing_published_order(
+    published_output = check_for_existing_published_output(
         recipe_config=recipe_config,
     )
 
-    return published_order
+    return published_output
 
 
 def get_s3_bucket() -> str:

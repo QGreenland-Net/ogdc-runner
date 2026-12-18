@@ -486,7 +486,7 @@ def _update_status_template(order_id: str) -> Container:
     release_name = os.environ.get("RELEASE_NAME", "qgnet-ogdc")
     return Container(
         name="update-order-status",
-        command=[".venv/bin/python", "-m", "ogdc_runner.service.update_order_status"],
+        command=[".venv/bin/python", "-m", "ogdc_runner.service.finalize_order_cli"],
         args=["--order-id", order_id, "--workflow-status", "{{workflow.status}}"],
         env=[
             SecretEnv(

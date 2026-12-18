@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, Session, SQLModel
+
+from ogdc_runner.constants import PUBLISHED_EXPIRY_MARGIN, TEMPORARY_OUTPUT_TTL
 
 
 class PublishedOutput(SQLModel, table=True):
@@ -27,3 +29,66 @@ class PublishedOutput(SQLModel, table=True):
     # Temporary outputs have an expiry. `None` means the output doesn't expire
     # (pvc).
     expires_at: dt.datetime | None = None
+
+
+def record_published_output(
+    *,
+    session: Session,
+    order_id: str | None,
+    output_type: str,
+    recipe_id: str,
+) -> None:
+    """Add/update a publication record for the recipe."""
+    expires_at = (
+        dt.datetime.now(dt.UTC) + TEMPORARY_OUTPUT_TTL
+        if output_type == "temporary"
+        else None
+    )
+
+    # Perform an upsert. If the recipe_id/output_type combo already exists,
+    # overwrite with updated information.
+    session.merge(
+        PublishedOutput(
+            recipe_id=recipe_id,
+            output_type=output_type,
+            order_id=order_id,
+            expires_at=expires_at,
+        )
+    )
+
+
+def remove_published_output_record(
+    *,
+    session: Session,
+    output_type: str,
+    recipe_id: str,
+) -> None:
+    published_output = session.get(PublishedOutput, (recipe_id, output_type))
+    if published_output is not None:
+        session.delete(published_output)
+        session.commit()
+
+
+def get_published_output_record(
+    *,
+    session: Session,
+    recipe_id: str,
+    output_type: str,
+) -> PublishedOutput | None:
+    """Get the published output for the given recipe.
+
+    Records expired or expiring within the margin are treated as not published.
+    """
+    published_output = session.get(PublishedOutput, (recipe_id, output_type))
+
+    if not published_output:
+        return None
+
+    if (
+        published_output.expires_at
+        and published_output.expires_at
+        <= dt.datetime.now(dt.UTC) + PUBLISHED_EXPIRY_MARGIN
+    ):
+        return None
+
+    return published_output

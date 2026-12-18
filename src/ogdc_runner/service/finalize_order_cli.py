@@ -1,7 +1,7 @@
-"""Module providing a CLI to update a given order's status.
+"""Module providing a CLI to finalize a given order.
 
 This CLI is used by the exit handler of `OgdcRecipeWorkflow` to update the order
-status after the recipe workflow has completed.
+status and publication information after the recipe workflow has completed.
 """
 
 from __future__ import annotations
@@ -9,17 +9,18 @@ from __future__ import annotations
 import click
 
 from ogdc_runner.service.db import get_db_session
-from ogdc_runner.service.orders import OrderStatus, update_order_status
+from ogdc_runner.service.orders import OrderStatus, finalize_order
 
 
 @click.command()
 @click.option("--order-id", required=True, type=str)
 @click.option("--workflow-status", required=True, type=str)
-def update_order_cli(
+def finalize_order_cli(
     order_id: str,
     workflow_status: str,
 ) -> None:
-    """CLI to update the order status from an `OgdcRecipeWorkflow`'s exit handler."""
+    """CLI to finalize an order's status and publication information
+    from an `OgdcRecipeWorkflow`'s exit handler."""
 
     try:
         order_status = OrderStatus(workflow_status)
@@ -39,7 +40,7 @@ def update_order_cli(
         message = "Order failed during recipe execution. See associated Argo Workflow logs for details."
 
     with get_db_session() as session:
-        update_order_status(
+        finalize_order(
             order_id=order_id,
             order_status=order_status,
             session=session,
@@ -48,4 +49,4 @@ def update_order_cli(
 
 
 if __name__ == "__main__":
-    update_order_cli()
+    finalize_order_cli()

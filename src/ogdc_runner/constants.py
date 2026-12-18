@@ -16,6 +16,5 @@ MAX_PARALLEL_LIMIT = int(os.environ.get("OGDC_MAX_PARALLEL_LIMIT", "5"))
 # Temporary outputs have this TTL
 TEMPORARY_OUTPUT_TTL: dt.timedelta = dt.timedelta(days=7)
 # Don't report data as published if it's about to expire.
-TEMPORARY_OUTPUT_PUBLISHED_WINDOW: dt.timedelta = TEMPORARY_OUTPUT_TTL - dt.timedelta(
-    days=1
-)
+PUBLISHED_EXPIRY_MARGIN: dt.timedelta = dt.timedelta(days=1)
+assert PUBLISHED_EXPIRY_MARGIN < TEMPORARY_OUTPUT_TTL

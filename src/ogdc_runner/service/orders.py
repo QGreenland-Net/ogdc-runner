@@ -8,9 +8,9 @@ from typing import NewType, Self, cast
 from loguru import logger
 from sqlmodel import Field, Session, SQLModel, col, select, update
 
-from ogdc_runner.constants import TEMPORARY_OUTPUT_PUBLISHED_WINDOW
 from ogdc_runner.exceptions import OgdcOrderNotFound
 from ogdc_runner.models.recipe_config import RecipeConfig
+from ogdc_runner.service.published_outputs import record_published_output
 
 
 class OrderStatus(enum.StrEnum):
@@ -84,32 +84,6 @@ def get_order(*, session: Session, order_id: str) -> Order:
     return order_record
 
 
-def get_published_order_for_recipe(
-    *,
-    session: Session,
-    recipe_config: RecipeConfig,
-) -> Order | None:
-    """Return the most recent succeeded order whose output is still published.
-
-    Temporary outputs must have completed within the retention window.
-    """
-    selection = select(Order).where(
-        col(Order.recipe_id) == recipe_config.id,
-        col(Order.output_type) == recipe_config.output.type,
-        col(Order.status) == OrderStatus.SUCCEEDED,
-    )
-
-    if recipe_config.output.type == "temporary":
-        since = dt.datetime.now(dt.UTC) - TEMPORARY_OUTPUT_PUBLISHED_WINDOW
-        selection = selection.where(col(Order.updated_at) >= since)
-
-    return session.exec(
-        selection.order_by(
-            col(Order.updated_at).desc(),
-        )
-    ).first()
-
-
 OrderId = NewType("OrderId", str)
 
 
@@ -137,7 +111,7 @@ def create_order(
     return order_id
 
 
-def update_order_status(
+def _apply_order_status_transition(
     *,
     session: Session,
     order_id: str,
@@ -149,6 +123,8 @@ def update_order_status(
     Returns `True` if the update requested by this function succeeded or was
     already applied, otherwise `False`. A `False` return indicates that an
     invalid status transition was requested (likely due to a race condition).
+
+    This function does not run `commit()`, so the caller must do so.
     """
     try:
         valid_from = [
@@ -173,7 +149,6 @@ def update_order_status(
             )
             .values(**values_to_update)
         )
-        session.commit()
 
         if result.rowcount == 1:
             logger.info(f"Order {order_id} updated with status {order_status}")
@@ -197,6 +172,74 @@ def update_order_status(
         return False
     except Exception as e:
         logger.error(f"Failed to update {order_id} with status {order_status}: {e}")
+        raise e
+
+
+def update_order_status(
+    *,
+    session: Session,
+    order_id: str,
+    order_status: OrderStatus,
+    message: str | None = None,
+) -> bool:
+    """Update the order with `order_status` if the status transition is allowed.
+
+    Returns `True` if the update requested by this function succeeded or was
+    already applied, otherwise `False`. A `False` return indicates that an
+    invalid status transition was requested (likely due to a race condition).
+
+    Runs `session.commit()` so that the status is committed to the database.
+    """
+    transition_applied = _apply_order_status_transition(
+        session=session,
+        order_id=order_id,
+        order_status=order_status,
+        message=message,
+    )
+
+    session.commit()
+
+    return transition_applied
+
+
+def finalize_order(
+    *,
+    session: Session,
+    order_id: str,
+    order_status: OrderStatus,
+    message: str | None = None,
+) -> None:
+    """Finalize the given order.
+
+    This function:
+
+    * Applies the provided status and message to the given order record.
+    * Records the recipe as published in the `published_output` table.
+    """
+    try:
+        transition_applied = _apply_order_status_transition(
+            session=session,
+            order_id=order_id,
+            order_status=order_status,
+            message=message,
+        )
+        if transition_applied and order_status == OrderStatus.SUCCEEDED:
+            order = get_order(session=session, order_id=order_id)
+            if order.recipe_id and order.output_type:
+                record_published_output(
+                    session=session,
+                    order_id=order.id,
+                    output_type=order.output_type,
+                    recipe_id=order.recipe_id,
+                )
+            else:
+                logger.warning(
+                    f"`finalize_order` got {order.recipe_id=} and {order.output_type=} for {order.id=}."
+                    f" Expected both to be set."
+                )
+        session.commit()
+    except Exception as e:
+        session.rollback()
         raise e
 
 
