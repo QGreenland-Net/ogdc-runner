@@ -32,6 +32,8 @@ import mimetypes
 import os
 import pathlib
 import uuid
+from collections.abs import Callable
+from typing import Any
 
 import d1_client.mnclient_2_0
 import d1_common.resource_map
@@ -41,6 +43,13 @@ import rdflib
 from lxml import etree
 
 log = logging.getLogger(__name__)
+
+# d1_python ships no type information: its clients and pyxb SystemMetadata
+# objects are `Any` to mypy.
+D1Client = Any
+SysMeta = Any
+Element = etree._Element
+MakeSysMeta = Callable[[str, str, bytes, str | None], SysMeta]
 
 PROV = rdflib.Namespace("http://www.w3.org/ns/prov#")
 EML_NS = "https://eml.ecoinformatics.org/eml-2.2.0"
@@ -122,24 +131,30 @@ def subject_from_token(token: str) -> str:
     return claims.get("userId") or claims["sub"]
 
 
-def make_client(base_url: str, token: str | None = None):
+def make_client(base_url: str, token: str | None = None) -> D1Client:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return d1_client.mnclient_2_0.MemberNodeClient_2_0(base_url, headers=headers)
 
 
-def _sub(parent, tag, text=None, **attrib):
+def _sub(parent, tag, text=None, **attrib) -> Element:
     el = etree.SubElement(parent, tag, **attrib)
     if text is not None:
         el.text = str(text)
     return el
 
 
-def _insert_before(parent, new_el, before_tags):
+def _insert_before(parent, new_el, before_tags) -> None:
     for i, child in enumerate(parent):
         if isinstance(child.tag, str) and etree.QName(child).localname in before_tags:
             parent.insert(i, new_el)
             return
     parent.append(new_el)
+
+
+def _to_bytes(root: Element, *, pretty_print: bool = False) -> bytes:
+    return etree.tostring(
+        root, xml_declaration=True, encoding="UTF-8", pretty_print=pretty_print
+    )
 
 
 @dataclasses.dataclass
@@ -171,18 +186,18 @@ def _read_package(client, resource_map_pid, cn_base_url) -> _Package:
 
 
 def _sysmeta(
-    pid,
-    format_id,
-    content,
+    pid: str,
+    format_id: str,
+    content: bytes,
     *,
-    rights_holder,
-    node_id,
-    access_policy=None,
-    replication_policy=None,
-    file_name=None,
-    obsoletes=None,
-    sid=None,
-):
+    rights_holder: str,
+    node_id: str,
+    access_policy: Any = None,
+    replication_policy: Any = None,
+    file_name: str | None = None,
+    obsoletes: str | None = None,
+    sid: str | None = None,
+) -> SysMeta:
     sm = d1_common.system_metadata.generate_system_metadata_pyxb(
         pid=pid,
         format_id=format_id,
