@@ -60,6 +60,7 @@ test = [
   "types-pyyaml",
   "types-requests",
   "nox",
+  "lxml-stubs",
 ]
 dev = [
   "ogdc-runner[test]"

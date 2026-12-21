@@ -1,8 +1,10 @@
-"""Offline tests for publish.py against in-memory fake member nodes."""
+"""Offline tests for ogdc_runner.dataone.publish against in-memory fake member nodes."""
 
 from __future__ import annotations
 
+import base64
 import io
+import json
 import pathlib
 import types
 from collections.abc import Iterable
@@ -10,6 +12,7 @@ from typing import Any
 
 import d1_common.resource_map
 import d1_common.system_metadata
+import pytest
 from lxml import etree
 
 from ogdc_runner.dataone import publish
@@ -24,6 +27,7 @@ EML = b"""<?xml version="1.0" encoding="UTF-8"?>
     <title>Seal tags</title>
     <creator><individualName><surName>Seal</surName></individualName></creator>
     <contact><individualName><surName>Seal</surName></individualName></contact>
+    <!-- comments are allowed anywhere in EML; inserts must skip them -->
     <project><title>P</title><personnel><individualName><surName>X</surName></individualName><role>pi</role></personnel></project>
     <otherEntity id="urn-uuid-csv-1"><entityName>tags.csv</entityName><entityType>text/csv</entityType></otherEntity>
   </dataset>
@@ -31,7 +35,8 @@ EML = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 
 class FakeMN:
-    # NOTE: do I want to be the owner for this test or should I do something else
+    """The slice of the DataONE member node API that publish.py uses."""
+
     def __init__(
         self,
         node_id: str = "urn:node:mnTestARCTIC",
@@ -48,7 +53,7 @@ class FakeMN:
         self.objects[pid] = obj.read()
         self.sysmeta[pid] = sm
 
-    def seed(self, pid: str, content: bytes, fmt: str, sid: str | None = None):
+    def seed(self, pid: str, content: bytes, fmt: str, sid: str | None = None) -> None:
         access = [(OWNER, "changePermission"), ("public", "read")]
         access += [(w, "write") for w in self.writers if w != OWNER]
         sm = d1_common.system_metadata.generate_system_metadata_pyxb(
@@ -128,7 +133,14 @@ def _derived_from(ore: Any, pid: str) -> set[str]:
 
 
 def _children(el: publish.Element | None) -> list[str]:
-    return [etree.QName(c).localname for c in el if isinstance(c.tag, str)]
+    assert el is not None
+    return [etree.QName(c).localname for c in el.iterchildren(etree.Element)]
+
+
+def _dataset(eml: bytes) -> publish.Element:
+    ds = etree.fromstring(eml).find("dataset")
+    assert ds is not None
+    return ds
 
 
 # --------------------------------------------------------------------------- #
@@ -156,7 +168,7 @@ def test_new_derived_dataset(tmp_path: pathlib.Path) -> None:
         source_client=prod,
         source_resource_map_pid="resource_map_urn:uuid:eml-1",
         source_url="https://arcticdata.io/view/resource_map_urn:uuid:eml-1",
-        bbox={"coords": (-73, -11, 84, 59), "description": "Greenland"},
+        bbox=publish.BoundingBox(-73, -11, 84, 59, description="Greenland"),
     )
 
     # Nothing written to the source node; everything created (no updates) on target
@@ -173,8 +185,7 @@ def test_new_derived_dataset(tmp_path: pathlib.Path) -> None:
         assert sm.authoritativeMemberNode.value() == "urn:node:mnTestARCTIC"
 
     # EML in schema order, with the source dataset cited in methods/dataSource
-    root = etree.fromstring(test.objects[r.eml_pid])
-    ds = root.find("dataset")
+    ds = _dataset(test.objects[r.eml_pid])
     assert _children(ds) == [
         "title",
         "creator",
@@ -187,8 +198,11 @@ def test_new_derived_dataset(tmp_path: pathlib.Path) -> None:
     ]
     src = ds.find("methods/methodStep/dataSource")
     assert _children(src) == ["title", "creator", "distribution", "contact"]
-    assert src.findtext("title") == "Seal tags"
+    assert ds.findtext("methods/methodStep/dataSource/title") == "Seal tags"
     assert ds.findtext("creator/userId") == "https://orcid.org/0000-0003-3160-132X"
+    assert ds.findtext("coverage/geographicCoverage/geographicDescription") == (
+        "Greenland"
+    )
 
     # Provenance points across packages to the source CSV
     data_pid = r.new_data_pids["seal_tags_greenland.gpkg"]
@@ -214,17 +228,39 @@ def test_new_dataset_public_and_no_source(tmp_path: pathlib.Path) -> None:
     assert {(a.subject[0].value(), a.permission[0]) for a in sm.accessPolicy.allow} == {
         ("public", "read")
     }
-    root = etree.fromstring(test.objects[r.eml_pid])
-    assert root.find("dataset/methods/methodStep/dataSource") is None
+    assert (
+        _dataset(test.objects[r.eml_pid]).find("methods/methodStep/dataSource") is None
+    )
+
+
+def test_new_dataset_without_creators_credits_qgreenland_net(
+    tmp_path: pathlib.Path,
+) -> None:
+    # NOTE: do I want to be the owner for this test or should I do something else
+    test = FakeMN()
+    out = tmp_path / "x.csv"
+    out.write_text("a\n1\n")
+    r = publish.publish_new_dataset(
+        test,
+        [out],
+        rights_holder=ROBYN,
+        cn_base_url=CN,
+        title="T",
+        abstract="A",
+        methods_text="m",
+    )
+    ds = _dataset(test.objects[r.eml_pid])
+    assert ds.findtext("creator/organizationName") == "QGreenland-Net"
+    assert ds.findtext("contact/organizationName") == "QGreenland-Net"
 
 
 # --------------------------------------------------------------------------- #
-# Commented out for now, will expand in a different PR.
+# commented out for now
 # Mode: new version of a dataset you own
 # --------------------------------------------------------------------------- #
 
 
-# def test_new_version(tmp_path):
+# def test_new_version(tmp_path: pathlib.Path) -> None:
 #     mn = FakeMN().seed_package()
 #     out = tmp_path / "tags_epsg3413.gpkg"
 #     out.write_bytes(b"fake geopackage")
@@ -268,50 +304,57 @@ def test_new_dataset_public_and_no_source(tmp_path: pathlib.Path) -> None:
 #     assert _derived_from(ore, data_pid) == {"urn:uuid:csv-1"}
 #
 #
-# def test_new_version_without_write_access_writes_nothing(tmp_path):
+# def test_new_version_without_write_access_writes_nothing(
+#     tmp_path: pathlib.Path,
+# ) -> None:
 #     mn = FakeMN(writers=(OWNER,)).seed_package()  # Robyn not a writer
 #     out = tmp_path / "x.csv"
 #     out.write_text("a\n")
-#     with pytest.raises(publish.NotAuthorized):
+#     with pytest.raises(publish.NotAuthorizedError):
 #         publish.publish_new_version(
 #             mn, "resource_map_urn:uuid:eml-1", [out], cn_base_url=CN
 #         )
 #     assert mn.calls == []
-#
-#
-# def test_subject_from_token():
-#     claims = (
-#         base64.urlsafe_b64encode(json.dumps({"userId": ROBYN}).encode())
-#         .decode()
-#         .rstrip("=")
-#     )
-#     assert publish.subject_from_token(f"hdr.{claims}.sig") == ROBYN
-#
-#
-# def test_eml_without_dataset_fails():
-#     with pytest.raises(ValueError, match="no <dataset> element"):
-#         publish.update_eml(b"<eml/>", "urn:uuid:x", [])
-#
-#
-# def test_group_access_stays_private(tmp_path):
-#     g = "CN=qgreenland-net,DC=dataone,DC=org"
-#     test = FakeMN()
-#     out = tmp_path / "x.csv"
-#     out.write_text("a\n1\n")
-#     r = publish.publish_new_dataset(
-#         test,
-#         [out],
-#         rights_holder=ROBYN,
-#         cn_base_url=CN,
-#         title="T",
-#         abstract="A",
-#         creators=[publish.Person("R", "M")],
-#         methods_text="m",
-#         extra_access=[(g, "write"), (g, "changePermission")],
-#     )
-#     for pid in [*r.new_data_pids.values(), r.eml_pid, r.resource_map_pid]:
-#         rules = {
-#             a.subject[0].value(): set(a.permission)
-#             for a in test.sysmeta[pid].accessPolicy.allow
-#         }
-#         assert rules == {g: {"write", "changePermission"}}  # no public read
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def test_subject_from_token() -> None:
+    claims = (
+        base64.urlsafe_b64encode(json.dumps({"userId": ROBYN}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    assert publish.subject_from_token(f"hdr.{claims}.sig") == ROBYN
+
+
+def test_eml_without_dataset_fails() -> None:
+    with pytest.raises(ValueError, match="no <dataset> element"):
+        publish.update_eml(b"<eml/>", "urn:uuid:x", [])
+
+
+def test_group_access_stays_private(tmp_path: pathlib.Path) -> None:
+    g = "CN=qgreenland-net,DC=dataone,DC=org"
+    test = FakeMN()
+    out = tmp_path / "x.csv"
+    out.write_text("a\n1\n")
+    r = publish.publish_new_dataset(
+        test,
+        [out],
+        rights_holder=ROBYN,
+        cn_base_url=CN,
+        title="T",
+        abstract="A",
+        creators=[publish.Person("R", "M")],
+        methods_text="m",
+        extra_access=[(g, "write"), (g, "changePermission")],
+    )
+    for pid in [*r.new_data_pids.values(), r.eml_pid, r.resource_map_pid]:
+        rules = {
+            a.subject[0].value(): set(a.permission)
+            for a in test.sysmeta[pid].accessPolicy.allow
+        }
+        assert rules == {g: {"write", "changePermission"}}  # no public read

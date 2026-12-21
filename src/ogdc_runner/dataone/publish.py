@@ -156,9 +156,9 @@ def _sub(parent: Element, tag: str, text: object = None, **attrib: str) -> Eleme
 def _insert_before(
     parent: Element, new_el: Element, before_tags: Sequence[str]
 ) -> None:
-    for i, child in enumerate(parent):
-        if isinstance(child.tag, str) and etree.QName(child).localname in before_tags:
-            parent.insert(i, new_el)
+    for child in parent.iterchildren(etree.Element):
+        if etree.QName(child).localname in before_tags:
+            child.addprevious(new_el)
             return
     parent.append(new_el)
 
