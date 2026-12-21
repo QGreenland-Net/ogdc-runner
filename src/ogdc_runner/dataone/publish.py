@@ -1,4 +1,4 @@
-"""Publish ogdc-runner workflow outputs to DataONE.
+"""Publish ogdc-runner workflow outputs to DataONE (QGreenland-Net/.github#70).
 
 Two modes:
 
@@ -32,7 +32,7 @@ import mimetypes
 import os
 import pathlib
 import uuid
-from collections.abs import Callable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import d1_client.mnclient_2_0
@@ -45,9 +45,9 @@ from lxml import etree
 log = logging.getLogger(__name__)
 
 # d1_python ships no type information: its clients and pyxb SystemMetadata
-# objects are `Any` to mypy.
-D1Client = Any
-SysMeta = Any
+# objects are `Any` to mypy. These aliases just document what's expected.
+D1Client = Any  # d1_client.mnclient_2_0.MemberNodeClient_2_0, or a test fake
+SysMeta = Any  # d1_common.types.dataoneTypes_v2_0.SystemMetadata
 Element = etree._Element
 MakeSysMeta = Callable[[str, str, bytes, str | None], SysMeta]
 
@@ -59,6 +59,7 @@ CC_BY = (
     "This work is dedicated to the public domain under the Creative Commons "
     "Attribution 4.0 International (CC BY 4.0) license."
 )
+DEFAULT_CREATOR_ORG = "QGreenland-Net"
 
 # DataONE formatIds (https://cn.dataone.org/cn/v2/formats) for common outputs.
 FORMAT_IDS = {
@@ -108,6 +109,15 @@ class Person:
     email: str | None = None
 
 
+@dataclasses.dataclass
+class BoundingBox:
+    west: float
+    east: float
+    north: float
+    south: float
+    description: str = "Study area"
+
+
 def new_pid() -> str:
     return f"urn:uuid:{uuid.uuid4()}"
 
@@ -127,8 +137,8 @@ def subject_from_token(token: str) -> str:
     """The DataONE subject (ORCID URI) a token belongs to. No signature check."""
     payload = token.split(".")[1]
     payload += "=" * (-len(payload) % 4)
-    claims = json.loads(base64.urlsafe_b64decode(payload))
-    return claims.get("userId") or claims["sub"]
+    claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(payload))
+    return str(claims.get("userId") or claims["sub"])
 
 
 def make_client(base_url: str, token: str | None = None) -> D1Client:
@@ -136,14 +146,16 @@ def make_client(base_url: str, token: str | None = None) -> D1Client:
     return d1_client.mnclient_2_0.MemberNodeClient_2_0(base_url, headers=headers)
 
 
-def _sub(parent, tag, text=None, **attrib) -> Element:
-    el = etree.SubElement(parent, tag, **attrib)
+def _sub(parent: Element, tag: str, text: object = None, **attrib: str) -> Element:
+    el = etree.SubElement(parent, tag, attrib)
     if text is not None:
         el.text = str(text)
     return el
 
 
-def _insert_before(parent, new_el, before_tags) -> None:
+def _insert_before(
+    parent: Element, new_el: Element, before_tags: Sequence[str]
+) -> None:
     for i, child in enumerate(parent):
         if isinstance(child.tag, str) and etree.QName(child).localname in before_tags:
             parent.insert(i, new_el)
@@ -165,18 +177,20 @@ class _Package:
     eml_bytes: bytes
 
 
-def _read_package(client, resource_map_pid, cn_base_url) -> _Package:
+def _read_package(
+    client: D1Client, resource_map_pid: str, cn_base_url: str
+) -> _Package:
     ore = d1_common.resource_map.ResourceMap(base_url=cn_base_url)
     ore.deserialize(data=client.get(resource_map_pid).content, format="xml")
-    eml_pids = ore.getAggregatedScienceMetadataPids()
+    eml_pids: list[str] = ore.getAggregatedScienceMetadataPids()
     if len(eml_pids) != 1:
         msg = f"Expected one metadata doc in {resource_map_pid}, found {eml_pids}"
         raise ValueError(msg)
     return _Package(
-        resource_map_pid,
-        eml_pids[0],
-        ore.getAggregatedScienceDataPids(),
-        client.get(eml_pids[0]).content,
+        resource_map_pid=resource_map_pid,
+        eml_pid=eml_pids[0],
+        data_pids=list(ore.getAggregatedScienceDataPids()),
+        eml_bytes=client.get(eml_pids[0]).content,
     )
 
 
@@ -218,7 +232,15 @@ def _sysmeta(
     return sm
 
 
-def _sysmeta_like(template, pid, format_id, content, **kw):
+def _sysmeta_like(
+    template: SysMeta,
+    pid: str,
+    format_id: str,
+    content: bytes,
+    *,
+    file_name: str | None = None,
+    obsoletes: str | None = None,
+) -> SysMeta:
     """SystemMetadata inheriting owner, access, replication and node from `template`."""
     return _sysmeta(
         pid,
@@ -228,11 +250,14 @@ def _sysmeta_like(template, pid, format_id, content, **kw):
         node_id=template.authoritativeMemberNode.value(),
         access_policy=template.accessPolicy,
         replication_policy=template.replicationPolicy,
-        **kw,
+        file_name=file_name,
+        obsoletes=obsoletes,
     )
 
 
-def _access_policy(public, extra):
+def _access_policy(
+    public: bool, extra: Iterable[tuple[str, str]] | None
+) -> Any:  # v2.AccessPolicy | None
     """Access rules beyond the rightsHolder (who implicitly has full rights)."""
     # Built by hand: the d1_common helpers silently add public read.
     rules: dict[str, list[str]] = {}
@@ -257,8 +282,17 @@ def _access_policy(public, extra):
 # --------------------------------------------------------------------------- #
 
 
-def _other_entity(pid, path, content, format_id, cn_base_url, description=None):
-    ent = etree.Element("otherEntity", id=pid.replace(":", "-"), scope="document")
+def _other_entity(
+    pid: str,
+    path: pathlib.Path,
+    content: bytes,
+    format_id: str,
+    cn_base_url: str,
+    description: str | None = None,
+) -> Element:
+    ent = etree.Element(
+        "otherEntity", {"id": pid.replace(":", "-"), "scope": "document"}
+    )
     _sub(ent, "entityName", path.name)
     if description:
         _sub(ent, "entityDescription", description)
@@ -282,8 +316,12 @@ def _other_entity(pid, path, content, format_id, cn_base_url, description=None):
     return ent
 
 
-def _party(tag, p: Person):
+def _party(tag: str, p: Person | None) -> Element:
+    """A creator/contact element: a person, or the QGreenland-Net org if None."""
     el = etree.Element(tag)
+    if p is None:
+        _sub(el, "organizationName", DEFAULT_CREATOR_ORG)
+        return el
     name = _sub(el, "individualName")
     _sub(name, "givenName", p.given_name)
     _sub(name, "surName", p.sur_name)
@@ -294,12 +332,17 @@ def _party(tag, p: Person):
     return el
 
 
-def _method_step(text, source_eml=None, source_url=None):
+def _method_step(
+    text: str, source_eml: bytes | None = None, source_url: str | None = None
+) -> Element:
     """A <methodStep>; with source_eml, adds a <dataSource> citing that dataset."""
     step = etree.Element("methodStep")
     _sub(_sub(step, "description"), "para", text)
     if source_eml is not None:
         src_ds = etree.fromstring(source_eml).find("dataset")
+        if src_ds is None:
+            msg = "Source EML has no <dataset> element"
+            raise ValueError(msg)
         ds = _sub(step, "dataSource")
         # dataSource is a dataset-type: title, creator(s), contact are required.
         for tag in ("title", "creator", "contact"):
@@ -313,7 +356,7 @@ def _method_step(text, source_eml=None, source_url=None):
     return step
 
 
-def _add_methods_step(dataset, step):
+def _add_methods_step(dataset: Element, step: Element) -> None:
     methods = dataset.find("methods")
     if methods is None:
         methods = etree.Element("methods")
@@ -321,38 +364,41 @@ def _add_methods_step(dataset, step):
     _insert_before(methods, step, ("sampling", "qualityControl"))
 
 
-def _bbox_coverage(west, east, north, south, description):
+def _bbox_coverage(bbox: BoundingBox) -> Element:
     cov = etree.Element("coverage")
     geo = _sub(cov, "geographicCoverage")
-    _sub(geo, "geographicDescription", description)
+    _sub(geo, "geographicDescription", bbox.description)
     bc = _sub(geo, "boundingCoordinates")
-    _sub(bc, "westBoundingCoordinate", west)
-    _sub(bc, "eastBoundingCoordinate", east)
-    _sub(bc, "northBoundingCoordinate", north)
-    _sub(bc, "southBoundingCoordinate", south)
+    _sub(bc, "westBoundingCoordinate", bbox.west)
+    _sub(bc, "eastBoundingCoordinate", bbox.east)
+    _sub(bc, "northBoundingCoordinate", bbox.north)
+    _sub(bc, "southBoundingCoordinate", bbox.south)
     return cov
 
 
 def build_new_eml(
-    pid,
+    pid: str,
     *,
-    title,
-    abstract,
-    creators: list[Person],
-    contact: Person,
-    entities,
-    method_step,
-    license_text=CC_BY,
-    bbox=None,
-    keywords=None,
+    title: str,
+    abstract: str,
+    creators: Sequence[Person],
+    contact: Person | None,
+    entities: Iterable[Element],
+    method_step: Element,
+    license_text: str = CC_BY,
+    bbox: BoundingBox | None = None,
+    keywords: Sequence[str] | None = None,
 ) -> bytes:
-    nsmap = {"eml": EML_NS}
+    """EML for a new dataset. With no creators, credits QGreenland-Net."""
     root = etree.Element(
-        f"{{{EML_NS}}}eml", nsmap=nsmap, packageId=pid, system="https://arcticdata.io"
+        f"{{{EML_NS}}}eml",
+        {"packageId": pid, "system": "https://arcticdata.io"},
+        nsmap={"eml": EML_NS},
     )
     ds = _sub(root, "dataset")
     _sub(ds, "title", title)
-    for c in creators:
+    parties: Sequence[Person | None] = creators or [None]
+    for c in parties:
         ds.append(_party("creator", c))
     _sub(_sub(ds, "abstract"), "para", abstract)
     if keywords:
@@ -361,20 +407,21 @@ def build_new_eml(
             _sub(ks, "keyword", k)
     _sub(_sub(ds, "intellectualRights"), "para", license_text)
     if bbox:
-        ds.append(
-            _bbox_coverage(*bbox["coords"], bbox.get("description", "Study area"))
-        )
+        ds.append(_bbox_coverage(bbox))
     ds.append(_party("contact", contact))
-    ds.append(etree.Element("methods"))
-    ds.find("methods").append(method_step)
+    methods = _sub(ds, "methods")
+    methods.append(method_step)
     for e in entities:
         ds.append(e)
-    return etree.tostring(
-        root, xml_declaration=True, encoding="UTF-8", pretty_print=True
-    )
+    return _to_bytes(root, pretty_print=True)
 
 
-def update_eml(eml_bytes, new_eml_pid, entities, method_step=None) -> bytes:
+def update_eml(
+    eml_bytes: bytes,
+    new_eml_pid: str,
+    entities: Iterable[Element],
+    method_step: Element | None = None,
+) -> bytes:
     root = etree.fromstring(eml_bytes)
     root.set("packageId", new_eml_pid)  # ADC keeps packageId == EML pid
     dataset = root.find("dataset")
@@ -385,7 +432,7 @@ def update_eml(eml_bytes, new_eml_pid, entities, method_step=None) -> bytes:
         _add_methods_step(dataset, method_step)
     for ent in entities:
         _insert_before(dataset, ent, _AFTER_ENTITIES)
-    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+    return _to_bytes(root)
 
 
 # --------------------------------------------------------------------------- #
@@ -393,16 +440,23 @@ def update_eml(eml_bytes, new_eml_pid, entities, method_step=None) -> bytes:
 # --------------------------------------------------------------------------- #
 
 
-def build_resource_map(ore_pid, eml_pid, data_pids, derived_from, cn_base_url) -> bytes:
+def build_resource_map(
+    ore_pid: str,
+    eml_pid: str,
+    data_pids: Iterable[str],
+    derived_from: dict[str, list[str]],
+    cn_base_url: str,
+) -> bytes:
     """derived_from: {output_pid: [input_pid, ...]} -> prov:wasDerivedFrom triples.
 
     Input pids may live in another package (or on another node); DataONE
     resolves them through the CN.
     """
+    data_pids = list(data_pids)
     ore = d1_common.resource_map.ResourceMap(
         ore_pid=ore_pid,
         scimeta_pid=eml_pid,
-        scidata_pid_list=list(data_pids),
+        scidata_pid_list=data_pids,
         base_url=cn_base_url,
     )
     in_package = set(data_pids)
@@ -413,7 +467,8 @@ def build_resource_map(ore_pid, eml_pid, data_pids, derived_from, cn_base_url) -
             else:  # lives in another package: same CN resolve URI the library uses
                 in_ref = rdflib.URIRef(ore._pid_to_id(in_pid))
             ore.add((ore.getObjectByPid(out_pid), PROV.wasDerivedFrom, in_ref))
-    return ore.serialize_to_transport()
+    result: bytes = ore.serialize_to_transport()
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -421,8 +476,15 @@ def build_resource_map(ore_pid, eml_pid, data_pids, derived_from, cn_base_url) -
 # --------------------------------------------------------------------------- #
 
 
-def _upload(client, paths, make_sysmeta, cn_base_url, description):
-    pids, entities = {}, []
+def _upload(
+    client: D1Client,
+    paths: Iterable[pathlib.Path | str],
+    make_sysmeta: MakeSysMeta,
+    cn_base_url: str,
+    description: str | None,
+) -> tuple[dict[str, str], list[Element]]:
+    pids: dict[str, str] = {}
+    entities: list[Element] = []
     for path in map(pathlib.Path, paths):
         content, pid, fmt = path.read_bytes(), new_pid(), format_id_for(path)
         log.info("create %s (%s, %d bytes) -> %s", path.name, fmt, len(content), pid)
@@ -442,34 +504,36 @@ def _upload(client, paths, make_sysmeta, cn_base_url, description):
 
 
 def publish_new_dataset(
-    client,
-    output_paths,
+    client: D1Client,
+    output_paths: Iterable[pathlib.Path | str],
     *,
     rights_holder: str,
     cn_base_url: str,
     title: str,
     abstract: str,
-    creators: list[Person],
     methods_text: str,
-    source_client=None,
+    creators: Sequence[Person] = (),
+    source_client: D1Client | None = None,
     source_resource_map_pid: str | None = None,
     source_input_pids: list[str] | None = None,
     source_url: str | None = None,
     contact: Person | None = None,
     public: bool = False,
-    extra_access: list[tuple[str, str]] | None = None,
-    bbox: dict | None = None,
-    keywords: list[str] | None = None,
+    extra_access: Iterable[tuple[str, str]] | None = None,
+    bbox: BoundingBox | None = None,
+    keywords: Sequence[str] | None = None,
     entity_description: str | None = None,
 ) -> PublishResult:
     """Create a new package from `output_paths`, optionally derived from a source package.
 
+    creators: if empty, the dataset is credited to QGreenland-Net.
+    contact: defaults to the first creator (or QGreenland-Net).
     source_input_pids: the specific source objects the recipe used (e.g. from
         the DataONE input type). Defaults to every data object in the source.
     public: add public read. Defaults to private, which is what you want while
         testing; the ADC moderation flow handles making real datasets public.
     """
-    node_id = client.getCapabilities().identifier.value()
+    node_id: str = client.getCapabilities().identifier.value()
     access = _access_policy(public, extra_access)
 
     source_eml = None
@@ -481,7 +545,9 @@ def publish_new_dataset(
         if source_input_pids is None:
             source_input_pids = src.data_pids
 
-    def make_sm(pid, fmt, content, file_name=None):
+    def make_sm(
+        pid: str, fmt: str, content: bytes, file_name: str | None = None
+    ) -> SysMeta:
         return _sysmeta(
             pid,
             fmt,
@@ -502,7 +568,7 @@ def publish_new_dataset(
         title=title,
         abstract=abstract,
         creators=creators,
-        contact=contact or creators[0],
+        contact=contact or (creators[0] if creators else None),
         entities=entities,
         method_step=_method_step(methods_text, source_eml, source_url),
         bbox=bbox,
@@ -529,14 +595,14 @@ def publish_new_dataset(
 # --------------------------------------------------------------------------- #
 
 
-class NotAuthorized(Exception):
+class NotAuthorizedError(Exception):
     pass
 
 
 def publish_new_version(
-    client,
+    client: D1Client,
     resource_map_pid: str,
-    output_paths,
+    output_paths: Iterable[pathlib.Path | str],
     *,
     cn_base_url: str,
     input_pids: list[str] | None = None,
@@ -558,12 +624,14 @@ def publish_new_version(
             client.isAuthorized(pid, "write")
         except Exception as e:  # d1 raises NotAuthorized/InvalidToken
             msg = f"Token has no write access to {pid}: {e}"
-            raise NotAuthorized(msg) from e
+            raise NotAuthorizedError(msg) from e
 
     if input_pids is None:
         input_pids = pkg.data_pids
 
-    def make_sm(pid, fmt, content, file_name=None):
+    def make_sm(
+        pid: str, fmt: str, content: bytes, file_name: str | None = None
+    ) -> SysMeta:
         return _sysmeta_like(eml_sm, pid, fmt, content, file_name=file_name)
 
     data_pids, entities = _upload(
@@ -590,7 +658,7 @@ def publish_new_version(
     new_ore = build_resource_map(
         new_ore_pid,
         new_eml_pid,
-        list(pkg.data_pids) + list(data_pids.values()),
+        [*pkg.data_pids, *data_pids.values()],
         derived,
         cn_base_url,
     )
@@ -604,16 +672,12 @@ def publish_new_version(
     return PublishResult(data_pids, new_eml_pid, new_ore_pid)
 
 
-# Backwards-compatible name from the first prototype
-publish_outputs = publish_new_version
-
-
 # --------------------------------------------------------------------------- #
-# CLI (for poking at test ADC by hand)
+# CLI (for poking at test ADC by hand; to be replaced by a Click subcommand)
 # --------------------------------------------------------------------------- #
 
 
-def _main():
+def _main() -> None:
     p = argparse.ArgumentParser(description="Publish files to DataONE.")
     p.add_argument("--base-url", default="https://test.arcticdata.io/metacat/d1/mn")
     p.add_argument("--cn-base-url", default="https://cn-stage.test.dataone.org/cn")
@@ -625,7 +689,8 @@ def _main():
     n.add_argument("--abstract", required=True)
     n.add_argument("--methods", required=True)
     n.add_argument(
-        "--creator", required=True, help='"Given,Surname,https://orcid.org/..."'
+        "--creator",
+        help='"Given,Surname,https://orcid.org/..." (default: QGreenland-Net)',
     )
     n.add_argument("--source-resource-map")
     n.add_argument("--source-base-url", default="https://arcticdata.io/metacat/d1/mn")
@@ -656,7 +721,10 @@ def _main():
     client = make_client(args.base_url, token)
 
     if args.mode == "new":
-        given, sur, orcid = args.creator.split(",")
+        creators = []
+        if args.creator:
+            given, sur, orcid = args.creator.split(",")
+            creators.append(Person(given, sur, orcid))
         src = args.source_resource_map
         result = publish_new_dataset(
             client,
@@ -666,14 +734,22 @@ def _main():
             title=args.title,
             abstract=args.abstract,
             methods_text=args.methods,
-            creators=[Person(given, sur, orcid)],
+            creators=creators,
             source_client=make_client(args.source_base_url) if src else None,
             source_resource_map_pid=src,
             source_url=f"https://arcticdata.io/view/{src}" if src else None,
             public=args.public,
-            bbox={"coords": args.bbox, "description": "Greenland"}
-            if args.bbox
-            else None,
+            bbox=(
+                BoundingBox(
+                    west=args.bbox[0],
+                    east=args.bbox[1],
+                    north=args.bbox[2],
+                    south=args.bbox[3],
+                    description="Greenland",
+                )
+                if args.bbox
+                else None
+            ),
             keywords=args.keyword or ["QGreenland-Net"],
             extra_access=(
                 [(args.group, "write"), (args.group, "changePermission")]
@@ -690,3 +766,7 @@ def _main():
             methods_text=args.methods,
         )
     print(result)
+
+
+if __name__ == "__main__":
+    _main()
