@@ -9,11 +9,14 @@ from functools import cache
 from typing import Annotated
 
 import sqlalchemy
+from alembic import command
+from alembic.config import Config
 from fastapi import Depends
 from loguru import logger
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 from ogdc_runner.exceptions import OgdcMissingEnvvar
+from ogdc_runner.service.migrations import ALEMBIC_INI
 
 
 @cache
@@ -60,7 +63,14 @@ def close_db() -> None:
 
 
 def init_db() -> None:
-    """Initialize the database with tables."""
+    """Apply any pending database migrations."""
     logger.info("Ensuring database is ready on app startup...")
-    SQLModel.metadata.create_all(get_engine())
+    # See: https://alembic.sqlalchemy.org/en/latest/api/commands.html
+    try:
+        cfg = Config(str(ALEMBIC_INI))
+        command.upgrade(cfg, "head")
+    except Exception as e:
+        err_msg = f"Failed to configure database: {e}"
+        logger.exception(err_msg)
+        raise e
     logger.info("Database tables are ready.")

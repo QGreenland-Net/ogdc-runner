@@ -99,6 +99,7 @@ nitpick_ignore = [
     ("py:class", "sqlmodel.orm.session.Session"),
     ("py:class", "sqlmodel.main.SQLModel"),
     ("py:class", "hera.workflows.models.Workflow"),
+    ("py:class", "sqlalchemy.sql.schema.SchemaItem"),
 ]
 
 suppress_warnings = [
@@ -138,6 +139,10 @@ def _run_apidoc_cmd(app: Any) -> None:
             "--implicit-namespaces",
             "--force",
             src_dir,
+            # Autodoc ignores follow:
+            # Alembic migrations can't be imported outside of Alembic
+            str(src_dir / "service" / "migrations" / "env.py"),
+            str(src_dir / "service" / "migrations" / "versions"),
         ],
         check=True,
     )

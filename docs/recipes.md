@@ -147,14 +147,20 @@ tile generation directly, depending on the enabled viz workflow stages.
 
 See {class}`ogdc_runner.models.recipe_config.PvcMountInput` for details.
 
+<!-- prettier-ignore-start -->
+(output)=
 #### `output`
+<!-- prettier-ignore-end -->
 
 {class}`ogdc_runner.models.recipe_config.RecipeOutput` is the base class
 representing configuration for OGDC recipe outputs. Child classes define the
 output-type specific configuration required to publish final outputs of a
 recipe.
 
+<!-- prettier-ignore-start -->
+(pvc-output)=
 ##### PVC Output
+<!-- prettier-ignore-end -->
 
 If no configuration is supplied, this is the default. Recipe outputs will be
 stored on the `qgnet-ogdc-workflow-pvc` PVC in kubernetes under a directory
@@ -315,6 +321,14 @@ The visualization workflow accepts vector geospatial files as input:
 - GeoJSON (.geojson)
 
 Raster input support (GeoTIFF) is planned for future releases.
+
+#### Visualization Outputs
+
+Visualization workflows are configured to always write outputs to a
+{ref}`pvc-output`. Setting the {ref}`output` to anything else will raise an
+error. Visualization workflow outputs are written to PVC in the expectation that
+they will be served from that location as a layer in the QGreenland Data Portal
+map viewer.
 
 #### Use Cases
 

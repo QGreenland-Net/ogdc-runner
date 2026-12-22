@@ -85,6 +85,7 @@ def test_set_token_missing_all_arguments(mock_cache_paths):
 
 def test_update_order_cli(
     mock_db_session,
+    mock_init_db,  # noqa: ARG001
 ):
     """Test that the `update_order_cli` works as expected."""
     # Create a test order and assert the status is "Submitted"

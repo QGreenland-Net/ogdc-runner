@@ -7,7 +7,7 @@ authors = [
   { name = "Robyn Marowitz", email = "robyn.marowitz@colorado.edu" },
   { name = "Jeanette Clark", email = "clark@nceas.ucsb.edu" },
 ]
-version = "0.5.0"
+version = "0.6.0"
 description = "Defines OGDC recipe API(s) and submits recipes to OGDC for execution"
 readme = "README.md"
 license.file = "LICENSE"
@@ -48,6 +48,7 @@ dependencies = [
   "boto3 >=1.42",
   "itsdangerous>=2.2.0",
   "dataone-auth",
+  "alembic >=1.20.1",
 ]
 
 [project.optional-dependencies]
@@ -91,7 +92,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.bumpversion]
-current_version = "0.5.0"
+current_version = "0.6.0"
 commit = false
 tag = false
 
@@ -180,6 +181,10 @@ module = [
 ]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "ogdc_runner.service.migrations.versions.*"
+disable_error_code = ["attr-defined"]
+
 
 [tool.ruff]
 src = ["src"]
@@ -220,6 +225,8 @@ ignore = [
   "BLE001",   # Do not catch blind exception: `Exception`
   "SIM117",   # Use a single `with` statement with multiple contexts instead of nested `with` statements
   "TRY201",   # Use `raise` without specifying exception name
+  "SIM103",   # Return the negated condition directly
+
 ]
 isort.required-imports = ["from __future__ import annotations"]
 # Uncomment if using a _compat.typing backport

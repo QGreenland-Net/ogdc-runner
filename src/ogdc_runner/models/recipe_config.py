@@ -520,6 +520,26 @@ class RecipeMeta(OgdcBaseModel):
         PvcRecipeOutput()
     )
 
+    @model_validator(mode="after")
+    def validate_viz_workflow_pvc_output_only(self) -> Self:
+        """Ensure viz workflow recipes use PVC output.
+
+        The viz workflow is hard-coded to write outputs to PVC and setting
+        `output` to anything else has no effect. This is because we always
+        expect visualization workflows to write their outputs to a PVC for
+        visualization in the QGreenland Portal, and it doesn't make sense to
+        host these outputs as temporary outputs or on DataONE as a dataset.
+        """
+        if isinstance(self.workflow, VizWorkflow) and not isinstance(
+            self.output, PvcRecipeOutput
+        ):
+            err_msg = (
+                "Recipes with the `visualization` type workflow only support PVC output."
+                f" Got: {self.output.type}"
+            )
+            raise TypeError(err_msg)
+        return self
+
 
 class RecipeConfig(RecipeMeta):
     """Model for a recipe's configuration.
