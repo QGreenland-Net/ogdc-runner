@@ -1,6 +1,6 @@
-"""Reconcile Published PVC outputs with the database.
+"""Reconcile published PVC outputs with the database.
 
-This CLI is used to add recipe outputs saved to PVC to the databse's
+This CLI is used to add recipe outputs saved to PVC to the database's
 `published_output` table. Intended for use when recipe outputs were saved to PVC
 before the `published_output` table was created and is therefore primarily a
 one-off.

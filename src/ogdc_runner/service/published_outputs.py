@@ -63,6 +63,11 @@ def remove_published_output_record(
     output_type: str,
     recipe_id: str,
 ) -> None:
+    """Remove the published output record for the given `recipe_id` and
+    `output_type` from the database if it exists.
+
+    Runs `session.commit()`
+    """
     published_output = session.get(PublishedOutput, (recipe_id, output_type))
     if published_output is not None:
         session.delete(published_output)

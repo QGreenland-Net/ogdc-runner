@@ -171,8 +171,8 @@ def check_for_existing_published_output(
 ) -> PublishedOutput | None:
     """Check the database for publications that are already active for the given recipe.
 
-    Returns `PublishedOutput` object if data have already been published for
-    the given recipe, otherwise `None`.
+    Returns a session-detached `PublishedOutput` object if data have already been
+    published for the given recipe, otherwise `None`.
     """
     # Query the database to find out if a given recipe has already been published.
     with get_db_session() as session:
