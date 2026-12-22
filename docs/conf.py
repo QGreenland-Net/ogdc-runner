@@ -100,6 +100,10 @@ nitpick_ignore = [
     ("py:class", "sqlmodel.main.SQLModel"),
     ("py:class", "hera.workflows.models.Workflow"),
     ("py:class", "sqlalchemy.sql.schema.SchemaItem"),
+    ("py:class", "lxml.etree._Element"),
+]
+nitpick_ignore_regex = [
+    ("py:class", r"Literal\[.*"),
 ]
 
 suppress_warnings = [
