@@ -154,7 +154,7 @@ def reconcile_published_outputs(
         if k not in exclude
     }
     if not found:
-        err_msg = "PVC listing is empty; refusing to continue."
+        err_msg = "PVC listing is empty after exclusions; refusing to continue."
         raise ValueError(err_msg)
     add_found_published_outputs(
         found=found,
