@@ -1,4 +1,4 @@
-"""Publish ogdc-runner workflow outputs to DataONE (QGreenland-Net/.github#70).
+"""Publish ogdc-runner workflow outputs to DataONE.
 
 Two modes:
 
@@ -94,6 +94,11 @@ _AFTER_METHODS = (
 )
 
 
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+
+
 @dataclasses.dataclass
 class PublishResult:
     new_data_pids: dict[str, str]  # filename -> pid
@@ -156,6 +161,8 @@ def _sub(parent: Element, tag: str, text: object = None, **attrib: str) -> Eleme
 def _insert_before(
     parent: Element, new_el: Element, before_tags: Sequence[str]
 ) -> None:
+    # iterchildren(etree.Element) skips comments and processing instructions,
+    # whose .tag isn't a string (lxml's stubs claim it always is).
     for child in parent.iterchildren(etree.Element):
         if etree.QName(child).localname in before_tags:
             child.addprevious(new_el)
@@ -524,14 +531,37 @@ def publish_new_dataset(
     keywords: Sequence[str] | None = None,
     entity_description: str | None = None,
 ) -> PublishResult:
-    """Create a new package from `output_paths`, optionally derived from a source package.
+    """Create a new package from `output_paths`, optionally derived from a source.
 
-    creators: if empty, the dataset is credited to QGreenland-Net.
-    contact: defaults to the first creator (or QGreenland-Net).
-    source_input_pids: the specific source objects the recipe used (e.g. from
-        the DataONE input type). Defaults to every data object in the source.
-    public: add public read. Defaults to private, which is what you want while
-        testing; the ADC moderation flow handles making real datasets public.
+    Args:
+        client: Member node client to publish to.
+        output_paths: Files to upload as the dataset's data objects.
+        rights_holder: DataONE subject (ORCID URI) that will own everything.
+        cn_base_url: Coordinating node base URL, used for resolve links.
+        title: Dataset title.
+        abstract: Dataset abstract.
+        methods_text: Description of how the outputs were produced.
+        creators: People credited as creators. If empty, the dataset is
+            credited to QGreenland-Net.
+        source_client: Client for the node holding the source dataset, if
+            different from `client` (e.g. reading production, writing test).
+        source_resource_map_pid: Resource map PID of the source dataset, cited
+            in the new EML's methods.
+        source_input_pids: The specific source objects the recipe used.
+            Defaults to every data object in the source package.
+        source_url: Landing page for the source dataset, linked in the citation.
+        contact: Dataset contact. Defaults to the first creator, or
+            QGreenland-Net.
+        public: Add public read access. Defaults to private; the ADC
+            moderation flow handles making real datasets public.
+        extra_access: Additional (subject, permission) access rules, e.g. for
+            a group.
+        bbox: Geographic coverage for the dataset.
+        keywords: Keywords for the dataset.
+        entity_description: Description attached to each uploaded file.
+
+    Returns:
+        The PIDs of the new data objects, EML, and resource map.
     """
     node_id: str = client.getCapabilities().identifier.value()
     access = _access_policy(public, extra_access)
@@ -611,8 +641,22 @@ def publish_new_version(
 ) -> PublishResult:
     """Add `output_paths` to the dataset at `resource_map_pid` as a new version.
 
-    input_pids: objects in the package the outputs were derived from (for
-        provenance). Defaults to all existing data objects in the package.
+    Args:
+        client: Member node client for the node holding the dataset.
+        resource_map_pid: Resource map PID of the dataset to update.
+        output_paths: Files to add to the dataset.
+        cn_base_url: Coordinating node base URL, used for resolve links.
+        input_pids: Objects in the package the outputs were derived from, for
+            provenance. Defaults to all existing data objects in the package.
+        methods_text: If given, added to the EML as a new methods step.
+        entity_description: Description attached to each uploaded file.
+
+    Returns:
+        The PIDs of the new data objects, EML version, and resource map version.
+
+    Raises:
+        NotAuthorizedError: If the token can't write to the dataset. Raised
+            before anything is uploaded.
     """
     pkg = _read_package(client, resource_map_pid, cn_base_url)
     ore_sm = client.getSystemMetadata(resource_map_pid)
