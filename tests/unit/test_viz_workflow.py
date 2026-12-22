@@ -490,7 +490,10 @@ def test_viz_workflow_raises_error_output_not_pvc():
     assert config is not None
 
     # Other output types do not.
-    for output_type in (TemporaryRecipeOutput, DataOneRecipeOutput):
+    for output_type in (
+        TemporaryRecipeOutput(),
+        DataOneRecipeOutput(dataone_id="resource_map_urn:uuid:test"),
+    ):
         with pytest.raises(
             TypeError,
             match=r"Recipes with the `visualization` type workflow only support PVC output.",
@@ -509,5 +512,5 @@ def test_viz_workflow_raises_error_output_not_pvc():
                     ],
                 ),
                 recipe_directory=Path("/foo/"),
-                output=output_type(),
+                output=output_type,
             )
