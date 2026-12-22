@@ -114,7 +114,7 @@ def test_finalize_order_cli_success(
     )
     assert order.status == OrderStatus.SUBMITTED
 
-    # Use the CLI to update the status to "Failed"
+    # Use the CLI to update the status to "Succeeded"
     runner = CliRunner()
     result = runner.invoke(
         finalize_order_cli,
@@ -127,7 +127,7 @@ def test_finalize_order_cli_success(
     )
     assert result.exit_code == 0
 
-    # Assert that the new order status is "Failed"
+    # Assert that the new order status is "Succeeded"
     mock_db_session.expire_all()
     order = get_order(
         session=mock_db_session,
