@@ -22,7 +22,7 @@ from ogdc_runner.models.recipe_config import (
 )
 from ogdc_runner.recipe import get_recipe_config
 from ogdc_runner.service.orders import OrderId
-from ogdc_runner.workflow.viz_workflow import make_and_submit_viz_workflow
+from ogdc_runner.workflow.viz_workflow import _viz_flags, make_and_submit_viz_workflow
 
 
 def test_get_viz_config_json(test_viz_workflow_recipe_directory):
@@ -172,7 +172,7 @@ def test_viz_workflow_renders_serial_dag_when_parallel_disabled(
     tasks = _main_dag_tasks(workflow)
 
     assert "parallelism" not in workflow["spec"]
-    assert [task["name"] for task in tasks] == ["setup-config", "run-viz-serial"]
+    assert [task["name"] for task in tasks] == ["setup-config", "run-vector-viz-serial"]
     assert all("withParam" not in task for task in tasks)
 
 
@@ -293,9 +293,11 @@ def test_serial_viz_workflow_renders_pvc_mount_input(
     assert [task["name"] for task in tasks] == [
         "setup-config",
         "list-pvc-files",
-        "run-viz-serial",
+        "run-vector-viz-serial",
     ]
-    serial_task = next(task for task in tasks if task["name"] == "run-viz-serial")
+    serial_task = next(
+        task for task in tasks if task["name"] == "run-vector-viz-serial"
+    )
     assert (
         serial_task["arguments"]["parameters"][1]["value"]
         == "{{tasks.list-pvc-files.outputs.parameters.files-manifest-path}}"
@@ -307,7 +309,7 @@ def test_serial_viz_workflow_renders_pvc_mount_input(
     }
     assert "input-pvc-ogdc-test-pvc" in listing_mounts
 
-    serial_template = _template(workflow, "run-viz-serial")
+    serial_template = _template(workflow, "run-vector-viz-serial")
     serial_mounts = {
         mount["name"] for mount in serial_template["script"]["volumeMounts"]
     }
@@ -511,3 +513,161 @@ def test_viz_workflow_raises_error_output_not_pvc():
                 recipe_directory=Path("/foo/"),
                 output=output_type(),
             )
+
+
+# ---------------------------------------------------------------------------
+# GeoTIFF tiling (pdgworkflow >= 1.2.0, `enable_geotiff_tiling`)
+# ---------------------------------------------------------------------------
+
+_GEOTIFF_VIZ_CONFIG: dict[str, Any] = {
+    "enable_geotiff_tiling": True,
+    "dir_input": "input",
+    "dir_geotiff": "output/geotiff",
+    "dir_web_tiles": "output/web_tiles",
+    "ext_input": ".tif",
+    "z_range": [0, 6],
+    "statistics": [
+        {
+            "name": "ice_thickness",
+            "val_range": [0, None],
+            "palette": ["#440154", "#fde725"],
+            "nodata_val": None,
+        }
+    ],
+}
+
+
+def _make_geotiff_viz_config(
+    tmp_path: Path,
+    workflow_config: dict[str, Any],
+    *,
+    parallel: bool,
+) -> RecipeConfig:
+    (tmp_path / "config.json").write_text(json.dumps(workflow_config))
+    return RecipeConfig(
+        name="geotiff viz",
+        workflow=VizWorkflow.model_validate(
+            {"config_file": "config.json", "parallel": {"enabled": parallel}},
+            context={"recipe_directory": tmp_path},
+        ),
+        input=RecipeInput(
+            params=[
+                PvcMountInput(
+                    claim_name="ogdc-test-pvc",
+                    path="/bedmachine/",
+                    glob="*.tif",
+                )
+            ]
+        ),
+        recipe_directory=tmp_path,
+    )
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_geotiff_tiling_renders_single_tiling_task(
+    monkeypatch, tmp_path, mock_order_id, parallel
+):
+    monkeypatch.setenv("OGDC_ALLOWED_INPUT_PVCS", '["ogdc-test-pvc"]')
+    # Even with stager/raster/3dtiles explicitly on, GeoTIFF tiling wins.
+    config = _make_geotiff_viz_config(
+        tmp_path,
+        {
+            **_GEOTIFF_VIZ_CONFIG,
+            "enable_stager": True,
+            "enable_raster": True,
+            "enable_3dtiles": True,
+        },
+        parallel=parallel,
+    )
+
+    workflow = _render_viz_workflow(config, mock_order_id)
+    tasks = _main_dag_tasks(workflow)
+
+    assert [task["name"] for task in tasks] == [
+        "setup-config",
+        "list-pvc-files",
+        "run-geotiff-viz-serial",
+    ]
+    tile_task = next(task for task in tasks if task["name"] == "run-geotiff-viz-serial")
+    assert (
+        tile_task["arguments"]["parameters"][1]["value"]
+        == "{{tasks.list-pvc-files.outputs.parameters.files-manifest-path}}"
+    )
+
+    tile_template = _template(workflow, "run-geotiff-viz-serial")
+    source = tile_template["script"]["source"]
+    assert "workflow.run_geotiff_tiling(tif_paths=tif_paths)" in source
+    assert "workflow.generate_wmts_capabilities()" in source
+    mounts = {mount["name"] for mount in tile_template["script"]["volumeMounts"]}
+    assert mounts == {"workflow-volume", "input-pvc-ogdc-test-pvc"}
+
+    setup_script = _template(workflow, "stage-viz-config")["container"]["args"][0]
+    base = f"/mnt/workflow/{config.id}"
+    assert f"mkdir -p {base}/output/geotiff" in setup_script
+    assert f"mkdir -p {base}/output/web_tiles" in setup_script
+    # No vector staging output in this mode.
+    assert "staged" not in setup_script
+
+
+def test_geotiff_tiling_url_inputs_are_inlined(tmp_path, mock_order_id):
+    (tmp_path / "config.json").write_text(json.dumps(_GEOTIFF_VIZ_CONFIG))
+    config = RecipeConfig(
+        name="geotiff viz",
+        workflow=VizWorkflow.model_validate(
+            {"config_file": "config.json"},
+            context={"recipe_directory": tmp_path},
+        ),
+        input=RecipeInput(
+            params=[UrlInput(value="https://example.com/data/bed.tif")],
+        ),
+        recipe_directory=tmp_path,
+    )
+
+    workflow = _render_viz_workflow(config, mock_order_id)
+    tasks = _main_dag_tasks(workflow)
+
+    assert [task["name"] for task in tasks] == [
+        "setup-config",
+        "run-geotiff-viz-serial",
+    ]
+    tile_task = tasks[1]
+    assert tile_task["arguments"]["parameters"][1] == {
+        "name": "input-manifest",
+        "value": json.dumps(["https://example.com/data/bed.tif"]),
+    }
+
+
+def test_geotiff_tiling_requires_statistics(monkeypatch, tmp_path, mock_order_id):
+    monkeypatch.setenv("OGDC_ALLOWED_INPUT_PVCS", '["ogdc-test-pvc"]')
+    workflow_config = {
+        k: v for k, v in _GEOTIFF_VIZ_CONFIG.items() if k != "statistics"
+    }
+    config = _make_geotiff_viz_config(tmp_path, workflow_config, parallel=False)
+
+    with pytest.raises(OgdcInvalidRecipeConfig, match="statistics"):
+        _render_viz_workflow(config, mock_order_id)
+
+
+def test_viz_flags_geotiff_tiling_disables_vector_stages():
+    flags = _viz_flags(
+        {
+            "enable_geotiff_tiling": True,
+            "enable_stager": True,
+            "enable_raster": True,
+            "enable_raster_parents": True,
+            "enable_3dtiles": True,
+        }
+    )
+    assert flags.geotiff_tiling
+    assert not flags.stager
+    assert not flags.raster
+    assert not flags.raster_parents
+    assert not flags.threedtiles
+
+    defaults = _viz_flags({})
+    assert not defaults.geotiff_tiling
+    assert defaults.stager
+    assert defaults.raster
+    assert defaults.raster_parents
+    assert defaults.web_tiles
+    assert defaults.threedtiles

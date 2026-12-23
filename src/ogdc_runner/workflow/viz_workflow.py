@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, cast
 
 from hera.workflows import (
@@ -97,6 +98,7 @@ def _viz_volume_mounts(
 def _viz_script_kwargs(
     extra_volume_mounts: list[VolumeMount] | None = None,
 ) -> dict[str, Any]:
+    """Common @script kwargs for viz worker pods (image, command, mounts)."""
     return {
         "image": VIZ_WORKFLOW_IMAGE,
         "image_pull_policy": VIZ_WORKFLOW_IMAGE_PULL_POLICY,
@@ -106,6 +108,7 @@ def _viz_script_kwargs(
 
 
 def _stage_file_inputs() -> list[Parameter]:
+    """Input parameters for the stage-files template."""
     return [
         *partition_manifest_inputs(),
         Parameter(name="recipe-id"),
@@ -113,7 +116,8 @@ def _stage_file_inputs() -> list[Parameter]:
     ]
 
 
-def _run_viz_serial_inputs() -> list[Parameter]:
+def _input_manifest_params() -> list[Parameter]:
+    """Input parameters for single-worker templates: recipe id plus input manifest."""
     return [
         Parameter(name="recipe-id"),
         *manifest_inputs("input-manifest", "input-manifest-path"),
@@ -127,6 +131,7 @@ def _manifest_arguments(
     inline_value: str | None = None,
     path_value: str | None = None,
 ) -> dict[str, str]:
+    """Build task arguments for an inline manifest and/or a manifest path."""
     arguments: dict[str, str] = {}
     if inline_value is not None:
         arguments[inline_name] = inline_value
@@ -151,6 +156,10 @@ _DEFAULT_VIZ_WORKFLOW_RESOURCES: dict[str, dict[str, dict[str, str]]] = {
     "discovery": {
         "requests": {"cpu": "250m", "memory": "512Mi"},
         "limits": {"cpu": "500m", "memory": "1Gi"},
+    },
+    "geotiff": {
+        "requests": {"cpu": "1", "memory": "4Gi"},
+        "limits": {"cpu": "4", "memory": "12Gi"},
     },
 }
 
@@ -195,6 +204,7 @@ _STAGE_RESOURCES = _viz_resource_requirements("stage")
 _RASTER_RESOURCES = _viz_resource_requirements("raster")
 _THREEDTILE_RESOURCES = _viz_resource_requirements("threedtile")
 _DISCOVERY_RESOURCES = _viz_resource_requirements("discovery")
+_GEOTIFF_RESOURCES = _viz_resource_requirements("geotiff")
 
 # ---------------------------------------------------------------------------
 # Stage 1 — Stage input files → max-z vector tiles
@@ -783,12 +793,12 @@ def create_3dtile_parallel() -> None:
 
 
 @script(
-    name="run-viz-serial",
-    inputs=_run_viz_serial_inputs(),
+    name="run-vector-viz-serial",
+    inputs=_input_manifest_params(),
     **_viz_script_kwargs(),
     resources=_RASTER_RESOURCES,
 )
-def run_viz_serial() -> None:
+def run_vector_viz_serial() -> None:
     """Run the enabled visualization stages sequentially in one pod."""
     import json
     import logging
@@ -865,6 +875,99 @@ def run_viz_serial() -> None:
 
 
 # ---------------------------------------------------------------------------
+# GeoTIFF tiling - tile existing rasters directly (pdgworkflow >= 1.2.0)
+# ---------------------------------------------------------------------------
+
+
+@script(
+    name="run-geotiff-viz-serial",
+    inputs=_input_manifest_params(),
+    **_viz_script_kwargs(),
+    resources=_GEOTIFF_RESOURCES,
+)
+def run_geotiff_viz_serial() -> None:
+    """Tile input GeoTIFFs into web tiles and per-tile GeoTIFFs."""
+    import json
+    import logging
+    import os
+    import sys
+    import urllib.request
+    from pathlib import Path
+
+    logging.basicConfig(
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        stream=sys.stderr,
+        level=logging.INFO,
+    )
+    log = logging.getLogger(__name__)
+
+    from pdgworkflow import WorkflowManager
+
+    config_path = Path("/mnt/workflow/{{inputs.parameters.recipe-id}}/config.json")
+    os.chdir(str(config_path.parent))
+    config = json.loads(config_path.read_text())
+
+    input_manifest_json = "{{inputs.parameters.input-manifest}}"
+    input_manifest_path = "{{inputs.parameters.input-manifest-path}}"
+    input_files: list[str] = json.loads(
+        Path(input_manifest_path).read_text()
+        if input_manifest_path
+        else input_manifest_json
+    )
+
+    workflow = WorkflowManager(config)
+
+    try:
+        # Build the list of local raster paths to hand to pdgworkflow.
+        tif_paths: list[str] = []
+        dir_input = workflow.config.get("dir_input")
+        for idx, input_file in enumerate(input_files):
+            if input_file.startswith(("http://", "https://")):
+                # Remote inputs are downloaded into dir_input on the workflow
+                # PVC first; GDAL then reads them like any local file.
+                Path(dir_input).mkdir(parents=True, exist_ok=True)
+                filename = Path(input_file.split("?")[0]).name
+                local_path = str(Path(dir_input) / filename)
+                log.info(
+                    "geotiff [%d/%d] downloading %s -> %s",
+                    idx + 1,
+                    len(input_files),
+                    input_file,
+                    local_path,
+                )
+                urllib.request.urlretrieve(input_file, local_path)
+            else:
+                # PVC inputs are already mounted at /mnt/data/<claim>/...
+                local_path = input_file
+
+            if not local_path.lower().endswith((".tif", ".tiff")):
+                log.warning(
+                    "geotiff input %s is not a .tif/.tiff; tiling expects GeoTIFFs",
+                    local_path,
+                )
+            tif_paths.append(local_path)
+
+        if not tif_paths:
+            log.error("geotiff tiling has no input files")
+            sys.exit(1)
+
+        # Where inputs overlap, each pixel comes from the first file in list
+        # order with valid data. Sorting matches what pdgworkflow does
+        tif_paths = sorted(tif_paths)
+        log.info("geotiff tiling inputs=%d", len(tif_paths))
+
+        workflow.run_geotiff_tiling(tif_paths=tif_paths)
+
+        if workflow.config.is_generate_wmtsCapabilities_enabled():
+            workflow.generate_wmts_capabilities()
+
+        log.info("geotiff tiling complete")
+    except Exception:
+        log.exception("geotiff tiling FAILED")
+        sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
 # Workflow entry point
 # ---------------------------------------------------------------------------
 
@@ -876,6 +979,7 @@ def _script_source(task_func: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def _make_stage_file_template(extra_volume_mounts: list[VolumeMount]) -> Script:
+    """Build the stage-files template with extra volume mounts."""
     return _make_viz_script_template(
         name="stage-files",
         task_func=stage_file_parallel,
@@ -885,12 +989,28 @@ def _make_stage_file_template(extra_volume_mounts: list[VolumeMount]) -> Script:
     )
 
 
-def _make_run_viz_serial_template(extra_volume_mounts: list[VolumeMount]) -> Script:
+def _make_run_vector_viz_serial_template(
+    extra_volume_mounts: list[VolumeMount],
+) -> Script:
+    """Build the run-vector-viz-serial template with extra volume mounts."""
     return _make_viz_script_template(
-        name="run-viz-serial",
-        task_func=run_viz_serial,
-        inputs=_run_viz_serial_inputs(),
+        name="run-vector-viz-serial",
+        task_func=run_vector_viz_serial,
+        inputs=_input_manifest_params(),
         resources=_RASTER_RESOURCES,
+        extra_volume_mounts=extra_volume_mounts,
+    )
+
+
+def _make_run_geotiff_viz_serial_template(
+    extra_volume_mounts: list[VolumeMount],
+) -> Script:
+    """Build the run-geotiff-viz-serial template with the recipe's input PVCs."""
+    return _make_viz_script_template(
+        name="run-geotiff-viz-serial",
+        task_func=run_geotiff_viz_serial,
+        inputs=_input_manifest_params(),
+        resources=_GEOTIFF_RESOURCES,
         extra_volume_mounts=extra_volume_mounts,
     )
 
@@ -903,6 +1023,7 @@ def _make_viz_script_template(
     resources: ResourceRequirements,
     extra_volume_mounts: list[VolumeMount],
 ) -> Script:
+    """Build a viz worker Script from a @script function's source."""
     return Script(
         name=name,
         source=_script_source(task_func),
@@ -913,20 +1034,23 @@ def _make_viz_script_template(
 
 
 def _get_viz_pvc_inputs(recipe_config: RecipeConfig) -> list[PvcMountInput]:
+    """Return the recipe's PVC mount inputs."""
     return [p for p in recipe_config.input.params if isinstance(p, PvcMountInput)]
 
 
 def _link_after(deps: list[WorkflowTask], task: WorkflowTask) -> list[WorkflowTask]:
+    """Make `task` depend on every task in `deps`; return `[task]`."""
     for dep in deps:
         dep >> task
     return [task]
 
 
 def _serial_input_manifest(recipe_config: RecipeConfig) -> str:
+    """Return all non-PVC input files as a JSON list for a single worker."""
     partitions = create_partitions(
         inputs=recipe_config.input.params,
         execution_function=ExecutionFunction(
-            name="run-viz-serial", function=run_viz_serial
+            name="run-vector-viz-serial", function=run_vector_viz_serial
         ),
         parallel_config=None,
     )
@@ -936,11 +1060,13 @@ def _serial_input_manifest(recipe_config: RecipeConfig) -> str:
     return json.dumps(input_files)
 
 
-def _create_serial_dag(
+def _create_single_worker_dag(
+    *,
     recipe_config: RecipeConfig,
     config_task: Task,
-    run_viz_serial_template: WorkflowScript = run_viz_serial,
+    worker_template: WorkflowScript,
 ) -> None:
+    """Build `setup-config -> [list-pvc-files ->] <one worker task>`."""
     pvc_inputs = _get_viz_pvc_inputs(recipe_config)
     if pvc_inputs:
         listing_task = Task(
@@ -954,7 +1080,7 @@ def _create_serial_dag(
             arguments=[Parameter(name="recipe-id", value=recipe_config.id)],
         )
         _link_after([config_task], listing_task)
-        pvc_serial_task: WorkflowTask = run_viz_serial_template(
+        pvc_serial_task: WorkflowTask = worker_template(
             arguments={
                 "recipe-id": recipe_config.id,
                 "input-manifest-path": listing_task.get_parameter(
@@ -965,7 +1091,7 @@ def _create_serial_dag(
         _link_after([listing_task], pvc_serial_task)
         return
 
-    serial_task: WorkflowTask = run_viz_serial_template(
+    serial_task: WorkflowTask = worker_template(
         arguments={
             "recipe-id": recipe_config.id,
             "input-manifest": _serial_input_manifest(recipe_config),
@@ -981,6 +1107,7 @@ def _create_stage_task(
     deps: list[WorkflowTask],
     stage_template: WorkflowScript = stage_file_parallel,
 ) -> list[WorkflowTask]:
+    """Add stage-files tasks (fed by PVC listing or partition manifests); return them."""
     pvc_inputs = _get_viz_pvc_inputs(recipe_config)
     if pvc_inputs:
         input_pvc_mounts = get_input_pvc_volume_mounts(recipe_config)
@@ -1054,6 +1181,7 @@ def _create_staged_tiles_discovery(
     partition_size: int,
     deps: list[WorkflowTask],
 ) -> WorkflowTask:
+    """Add the discover-staged-tiles task after `deps`."""
     staged_tiles_discovery_task: WorkflowTask = discover_staged_tiles(
         arguments={
             "recipe-id": recipe_config.id,
@@ -1070,6 +1198,7 @@ def _create_pvc_listing_task(
     partition_size: int,
     deps: list[WorkflowTask],
 ) -> WorkflowTask | None:
+    """Add a list-pvc-files task if the recipe has PVC inputs, else return None."""
     pvc_inputs = _get_viz_pvc_inputs(recipe_config)
     if not pvc_inputs:
         return None
@@ -1097,6 +1226,7 @@ def _create_rasterize_task(
     staged_tiles_manifest_path_argument: str | None = None,
     rasterize_template: WorkflowScript = rasterize_max_z_parallel,
 ) -> WorkflowTask:
+    """Add the rasterize-max-z fan-out task."""
     rasterize_task: WorkflowTask = rasterize_template(
         arguments={
             "recipe-id": recipe_config.id,
@@ -1122,6 +1252,7 @@ def _create_3dtile_task(
     staged_tiles_manifest_path_argument: str | None = None,
     threedtile_template: WorkflowScript = create_3dtile_parallel,
 ) -> None:
+    """Add the create-3dtiles fan-out task."""
     threedtile_task: WorkflowTask = threedtile_template(
         arguments={
             "recipe-id": recipe_config.id,
@@ -1146,6 +1277,7 @@ def _create_composite_tasks(
     rasterize_task: WorkflowTask | None,
     staged_tiles_discovery_task: WorkflowTask | None,
 ) -> WorkflowTask | None:
+    """Add discover/create composite tasks per z level; return the last task."""
     prev_task = rasterize_task or staged_tiles_discovery_task
 
     for z in composite_z_levels:
@@ -1190,6 +1322,7 @@ def _create_web_tile_tasks(
     geotiff_manifest_path_argument: str | None = None,
     web_tile_template: WorkflowScript = create_web_tile_parallel,
 ) -> None:
+    """Add create-web-tiles tasks, fed directly or by discover-all-geotiffs."""
     if geotiff_with_param is not None:
         direct_web_tile_task: WorkflowTask = web_tile_template(
             arguments={
@@ -1230,7 +1363,55 @@ def _create_web_tile_tasks(
     _link_after([discover_geotiffs_task], web_tile_task)
 
 
+@dataclass(frozen=True)
+class _VizFlags:
+    """Which viz stages will actually run, as pdgworkflow would decide it."""
+
+    stager: bool
+    raster: bool
+    raster_parents: bool
+    web_tiles: bool
+    threedtiles: bool
+    geotiff_tiling: bool
+
+
+def _viz_flags(workflow_config: dict[str, Any]) -> _VizFlags:
+    """Read the `enable_*` flags from a viz config the way pdgworkflow does.
+
+    This duplicates a small piece of pdgworkflow's ConfigManager. Keep
+    the defaults and rules in step with ConfigManager.defaults and its
+    `is_*_enabled()` methodsThe rule added in pdgworkflow 1.2.0: `enable_geotiff_tiling`
+    turns off staging, rasterization and 3D tiles no matter what their own flags say,
+    because those stages work on vector inputs.
+    """
+    geotiff_tiling = bool(workflow_config.get("enable_geotiff_tiling", False))
+    vector_ok = not geotiff_tiling
+    return _VizFlags(
+        stager=vector_ok and bool(workflow_config.get("enable_stager", True)),
+        raster=vector_ok and bool(workflow_config.get("enable_raster", True)),
+        raster_parents=vector_ok
+        and bool(workflow_config.get("enable_raster_parents", True)),
+        web_tiles=bool(workflow_config.get("enable_web_tiles", True)),
+        threedtiles=vector_ok and bool(workflow_config.get("enable_3dtiles", True)),
+        geotiff_tiling=geotiff_tiling,
+    )
+
+
+def _validate_geotiff_tiling_config(workflow_config: dict[str, Any]) -> None:
+    """Fail at submit time for GeoTIFF configs pdgworkflow would reject."""
+    statistics = workflow_config.get("statistics")
+    if not isinstance(statistics, list) or not statistics:
+        err_msg = (
+            "Viz config sets `enable_geotiff_tiling` but has no `statistics`. "
+            "Add one entry per band of the input GeoTIFFs, e.g. "
+            '{"name": "ice_thickness", "palette": [...], '
+            '"val_range": [0, null], "nodata_val": null}.'
+        )
+        raise OgdcInvalidRecipeConfig(err_msg)
+
+
 def _relative_workflow_dir(base: str, path: str | None) -> str | None:
+    """Return `path` under `base`, or None if unset or absolute."""
     if not path:
         return None
     stripped = path.rstrip("/")
@@ -1247,9 +1428,20 @@ def _setup_directories(
     enable_raster: bool,
     enable_web_tiles: bool,
     enable_3dtiles: bool,
+    enable_geotiff_tiling: bool = False,
 ) -> set[str]:
+    """Return the workflow-PVC directories to create for the enabled stages."""
     dirs = {base}
     maybe_dirs = []
+
+    if enable_geotiff_tiling:
+        maybe_dirs.extend(
+            [
+                workflow_config.get("dir_input"),
+                workflow_config.get("dir_geotiff"),
+                workflow_config.get("dir_web_tiles"),
+            ]
+        )
 
     if enable_stager:
         maybe_dirs.extend(
@@ -1275,14 +1467,88 @@ def _setup_directories(
     return dirs
 
 
-def make_and_submit_viz_workflow(
+@dataclass(frozen=True)
+class _VectorParallelTemplates:
+    """The step-worker templates used by the parallel vector DAG."""
+
+    stage: WorkflowScript
+    rasterize: WorkflowScript
+    threedtile: WorkflowScript
+    web_tile: WorkflowScript
+
+
+def _make_vector_parallel_templates(
+    input_pvc_mounts: list[VolumeMount],
+) -> _VectorParallelTemplates:
+    """Return the parallel step templates, with input PVCs mounted if any.
+
+    Without input PVCs the module-level @script functions are used as-is.
+    With them, each is rebuilt as a fresh Script that also mounts the PVCs
+    (the module-level ones are shared, so mounts can't be added to them).
+    """
+    if not input_pvc_mounts:
+        return _VectorParallelTemplates(
+            stage=stage_file_parallel,
+            rasterize=rasterize_max_z_parallel,
+            threedtile=create_3dtile_parallel,
+            web_tile=create_web_tile_parallel,
+        )
+
+    staged_tiles_inputs = [
+        Parameter(name="recipe-id"),
+        *manifest_inputs("staged-tiles-manifest", "staged-tiles-manifest-path"),
+    ]
+    return _VectorParallelTemplates(
+        stage=cast(WorkflowScript, _make_stage_file_template(input_pvc_mounts)),
+        rasterize=cast(
+            WorkflowScript,
+            _make_viz_script_template(
+                name="rasterize-max-z",
+                task_func=rasterize_max_z_parallel,
+                inputs=staged_tiles_inputs,
+                resources=_RASTER_RESOURCES,
+                extra_volume_mounts=input_pvc_mounts,
+            ),
+        ),
+        threedtile=cast(
+            WorkflowScript,
+            _make_viz_script_template(
+                name="create-3dtiles",
+                task_func=create_3dtile_parallel,
+                inputs=staged_tiles_inputs,
+                resources=_THREEDTILE_RESOURCES,
+                extra_volume_mounts=input_pvc_mounts,
+            ),
+        ),
+        web_tile=cast(
+            WorkflowScript,
+            _make_viz_script_template(
+                name="create-web-tiles",
+                task_func=create_web_tile_parallel,
+                inputs=[
+                    Parameter(name="recipe-id"),
+                    *manifest_inputs("geotiff-manifest", "geotiff-manifest-path"),
+                ],
+                resources=_STAGE_RESOURCES,
+                extra_volume_mounts=input_pvc_mounts,
+            ),
+        ),
+    )
+
+
+def _create_vector_parallel_dag(
     *,
     recipe_config: RecipeConfig,
-    order_id: OrderId,
-) -> str:
-    """Create and submit a parallel Argo workflow for viz processing on K8s.
+    config_task: Task,
+    flags: _VizFlags,
+    parallel_cfg: ParallelConfig,
+    partition_size: int,
+    composite_z_levels: list[int],
+    templates: _VectorParallelTemplates,
+) -> None:
+    """Build the parallel vector DAG out of step workers.
 
-    Implements a 5-stage parallel pipeline with strict z-level ordering:
+    A 5-stage pipeline with strict z-level ordering:
 
     Stage 1  — Stage input files → max-z GeoPackage tiles      (with_param fan-out)
     Stage 2  — Rasterise max-z GeoPackage tiles → GeoTIFFs     (discovery → with_param)
@@ -1290,9 +1556,138 @@ def make_and_submit_viz_workflow(
     Stage 4  — Convert GeoTIFFs → PNG web tiles                (discovery → with_param)
     Stage 5  — Convert staged vectors → Cesium 3D tiles        (discovery reuse → with_param)
 
+    Each stage is skipped when its flag is off. With PVC inputs and staging
+    off, later stages start straight from the listed files instead of from
+    staged output.
+
     Dynamic stages use Argo ``withParam`` with compact manifest references. The
     full partition manifests are stored on the workflow PVC so large datasets do
     not bloat workflow parameters or etcd payloads.
+    """
+    current_deps: list[WorkflowTask] = [config_task]
+    pvc_listing_task: WorkflowTask | None = None
+
+    if flags.stager:
+        current_deps = _create_stage_task(
+            recipe_config=recipe_config,
+            parallel_cfg=parallel_cfg,
+            deps=current_deps,
+            stage_template=templates.stage,
+        )
+    else:
+        pvc_listing_task = _create_pvc_listing_task(
+            recipe_config=recipe_config,
+            partition_size=partition_size,
+            deps=current_deps,
+        )
+
+    staged_tiles_source_tasks: list[WorkflowTask] = []
+    staged_tiles_with_param: Any | None = None
+    staged_tiles_manifest_argument: str | None = "{{item}}"
+    staged_tiles_manifest_path_argument: str | None = None
+    if pvc_listing_task is not None:
+        staged_tiles_source_tasks = [pvc_listing_task]
+        staged_tiles_with_param = pvc_listing_task.get_parameter("partitions")
+        staged_tiles_manifest_argument = None
+        staged_tiles_manifest_path_argument = partition_manifest_path_arg(
+            recipe_config.id, "pvc-inputs"
+        )
+    if (flags.raster or flags.threedtiles) and staged_tiles_with_param is None:
+        staged_tiles_discovery_task = _create_staged_tiles_discovery(
+            recipe_config=recipe_config,
+            partition_size=partition_size,
+            deps=current_deps,
+        )
+        staged_tiles_source_tasks = [staged_tiles_discovery_task]
+        staged_tiles_with_param = staged_tiles_discovery_task.get_result_as("result")
+        staged_tiles_manifest_argument = None
+        staged_tiles_manifest_path_argument = partition_manifest_path_arg(
+            recipe_config.id, "staged-tiles"
+        )
+
+    rasterize_task = None
+    if flags.raster and staged_tiles_with_param is not None:
+        rasterize_task = _create_rasterize_task(
+            recipe_config=recipe_config,
+            staged_tiles_with_param=staged_tiles_with_param,
+            deps=staged_tiles_source_tasks,
+            staged_tiles_manifest_argument=staged_tiles_manifest_argument,
+            staged_tiles_manifest_path_argument=staged_tiles_manifest_path_argument,
+            rasterize_template=templates.rasterize,
+        )
+
+    if flags.threedtiles and staged_tiles_with_param is not None:
+        _create_3dtile_task(
+            recipe_config=recipe_config,
+            staged_tiles_with_param=staged_tiles_with_param,
+            deps=staged_tiles_source_tasks,
+            staged_tiles_manifest_argument=staged_tiles_manifest_argument,
+            staged_tiles_manifest_path_argument=staged_tiles_manifest_path_argument,
+            threedtile_template=templates.threedtile,
+        )
+
+    final_composite_task = None
+
+    can_create_raster_parents = not (pvc_listing_task is not None and not flags.raster)
+    if flags.raster_parents and can_create_raster_parents:
+        final_composite_task = _create_composite_tasks(
+            recipe_config=recipe_config,
+            partition_size=partition_size,
+            composite_z_levels=composite_z_levels,
+            deps=current_deps,
+            rasterize_task=rasterize_task,
+            staged_tiles_discovery_task=staged_tiles_source_tasks[0]
+            if staged_tiles_source_tasks
+            else None,
+        )
+
+    if flags.web_tiles:
+        raster_anchor = final_composite_task or rasterize_task
+        geotiff_with_param = (
+            pvc_listing_task.get_parameter("partitions")
+            if pvc_listing_task is not None and raster_anchor is None
+            else None
+        )
+        geotiff_manifest_argument: str | None = "{{item}}"
+        geotiff_manifest_path_argument: str | None = None
+        if geotiff_with_param is not None:
+            geotiff_manifest_argument = None
+            geotiff_manifest_path_argument = partition_manifest_path_arg(
+                recipe_config.id, "pvc-inputs"
+            )
+        _create_web_tile_tasks(
+            recipe_config=recipe_config,
+            partition_size=partition_size,
+            deps=current_deps,
+            raster_anchor=raster_anchor,
+            geotiff_with_param=geotiff_with_param,
+            geotiff_manifest_argument=geotiff_manifest_argument,
+            geotiff_manifest_path_argument=geotiff_manifest_path_argument,
+            web_tile_template=templates.web_tile,
+        )
+
+
+def make_and_submit_viz_workflow(
+    *,
+    recipe_config: RecipeConfig,
+    order_id: OrderId,
+) -> str:
+    """Create and submit an Argo workflow for viz processing on K8s.
+
+    Every DAG starts with ``setup-config``, which writes the recipe's viz
+    config (pdgworkflow's ``config.json``) to the workflow PVC and creates the
+    output directories. What follows depends on the config's ``enable_*``
+    flags (see ``_viz_flags``) and the recipe's ``parallel`` setting:
+
+    - ``enable_geotiff_tiling``: one ``run-geotiff-viz-serial`` worker tiles
+      the input GeoTIFFs directly (``_create_single_worker_dag``).
+    - Vector inputs, ``parallel.enabled`` false: one ``run-vector-viz-serial``
+      worker runs every enabled stage (``_create_single_worker_dag``).
+    - Vector inputs, ``parallel.enabled`` true: the stages fan out across
+      step workers (``_create_vector_parallel_dag``).
+
+    With PVC inputs, a ``list-pvc-files`` task lists the input files once the
+    PVC is mounted and feeds them to the next task.
 
     Args:
         recipe_config: Recipe configuration with ``workflow.type == "visualization"``.
@@ -1302,7 +1697,8 @@ def make_and_submit_viz_workflow(
         The Argo workflow name (e.g. ``"my-recipe-visualization-xyz12"``).
 
     Raises:
-        OgdcInvalidRecipeConfig: If the workflow type is not ``"visualization"``.
+        OgdcInvalidRecipeConfig: If the workflow type is not ``"visualization"``,
+            or if ``enable_geotiff_tiling`` is set without ``statistics``.
     """
     if recipe_config.workflow.type != "visualization":
         raise OgdcInvalidRecipeConfig(
@@ -1323,69 +1719,34 @@ def make_and_submit_viz_workflow(
     )
     input_pvc_mounts = get_input_pvc_volume_mounts(recipe_config)
     workflow_volumes = [OGDC_WORKFLOW_PVC, *get_input_pvc_volumes(recipe_config)]
-    stage_template: WorkflowScript = cast(
+    # One template per mode. When the recipe has input PVCs, each template is
+    # rebuilt with those PVCs mounted (see _make_viz_script_template).
+    vector_serial_template: WorkflowScript = cast(
         WorkflowScript,
-        _make_stage_file_template(input_pvc_mounts)
+        _make_run_vector_viz_serial_template(input_pvc_mounts)
         if input_pvc_mounts
-        else stage_file_parallel,
+        else run_vector_viz_serial,
     )
-    run_viz_serial_template: WorkflowScript = cast(
+    geotiff_serial_template: WorkflowScript = cast(
         WorkflowScript,
-        _make_run_viz_serial_template(input_pvc_mounts)
+        _make_run_geotiff_viz_serial_template(input_pvc_mounts)
         if input_pvc_mounts
-        else run_viz_serial,
+        else run_geotiff_viz_serial,
     )
-    rasterize_template: WorkflowScript = cast(
-        WorkflowScript,
-        _make_viz_script_template(
-            name="rasterize-max-z",
-            task_func=rasterize_max_z_parallel,
-            inputs=[
-                Parameter(name="recipe-id"),
-                *manifest_inputs(
-                    "staged-tiles-manifest",
-                    "staged-tiles-manifest-path",
-                ),
-            ],
-            resources=_RASTER_RESOURCES,
-            extra_volume_mounts=input_pvc_mounts,
+    vector_parallel_templates = _make_vector_parallel_templates(input_pvc_mounts)
+
+    # Parse the recipe's viz config (pdgworkflow's config.json) up front: the
+    # flags in it decide which shape of DAG we build.
+    config_content = workflow_config_model.get_config_file_json()
+    workflow_config: dict[str, Any] = json.loads(config_content)
+    flags = _viz_flags(workflow_config)
+    if flags.geotiff_tiling:
+        _validate_geotiff_tiling_config(workflow_config)
+        description = "Viz Workflow (GeoTIFF tiling → web tiles)"
+    else:
+        description = (
+            "Parallel Viz Workflow (stage→rasterise→composite→web-tile→3d-tile)"
         )
-        if input_pvc_mounts
-        else rasterize_max_z_parallel,
-    )
-    threedtile_template: WorkflowScript = cast(
-        WorkflowScript,
-        _make_viz_script_template(
-            name="create-3dtiles",
-            task_func=create_3dtile_parallel,
-            inputs=[
-                Parameter(name="recipe-id"),
-                *manifest_inputs(
-                    "staged-tiles-manifest",
-                    "staged-tiles-manifest-path",
-                ),
-            ],
-            resources=_THREEDTILE_RESOURCES,
-            extra_volume_mounts=input_pvc_mounts,
-        )
-        if input_pvc_mounts
-        else create_3dtile_parallel,
-    )
-    web_tile_template: WorkflowScript = cast(
-        WorkflowScript,
-        _make_viz_script_template(
-            name="create-web-tiles",
-            task_func=create_web_tile_parallel,
-            inputs=[
-                Parameter(name="recipe-id"),
-                *manifest_inputs("geotiff-manifest", "geotiff-manifest-path"),
-            ],
-            resources=_STAGE_RESOURCES,
-            extra_volume_mounts=input_pvc_mounts,
-        )
-        if input_pvc_mounts
-        else create_web_tile_parallel,
-    )
 
     with OgdcRecipeWorkflow(
         name="visualization",
@@ -1396,28 +1757,16 @@ def make_and_submit_viz_workflow(
         volumes=workflow_volumes,
         parallelism=parallelism,
         annotations={
-            "workflows.argoproj.io/description": (
-                "Parallel Viz Workflow (stage→rasterise→composite→web-tile→3d-tile)"
-            ),
+            "workflows.argoproj.io/description": description,
         },
         labels={
             "workflows.argoproj.io/archive-strategy": "false",
         },
     ) as w:
-        config_content = workflow_config_model.get_config_file_json()
-
         partition_size: int = parallel_cfg.partition_size or _DEFAULT_PARTITION_SIZE
 
-        # Parse workflow config for z-range and feature flags.
-        workflow_config: dict[str, Any] = json.loads(config_content)
         z_range: list[int] = workflow_config.get("z_range", [0, 12])
         min_z, max_z = z_range[0], z_range[1]
-
-        enable_stager: bool = workflow_config.get("enable_stager", True)
-        enable_raster: bool = workflow_config.get("enable_raster", True)
-        enable_raster_parents: bool = workflow_config.get("enable_raster_parents", True)
-        enable_web_tiles: bool = workflow_config.get("enable_web_tiles", True)
-        enable_3dtiles: bool = workflow_config.get("enable_3dtiles", True)
 
         # z = max_z-1 down to min_z (inclusive), processed strictly in order.
         composite_z_levels: list[int] = list(range(max_z - 1, min_z - 1, -1))
@@ -1431,10 +1780,11 @@ def make_and_submit_viz_workflow(
         _dirs = _setup_directories(
             base=_base,
             workflow_config=workflow_config,
-            enable_stager=enable_stager,
-            enable_raster=enable_raster,
-            enable_web_tiles=enable_web_tiles,
-            enable_3dtiles=enable_3dtiles,
+            enable_stager=flags.stager,
+            enable_raster=flags.raster,
+            enable_web_tiles=flags.web_tiles,
+            enable_3dtiles=flags.threedtiles,
+            enable_geotiff_tiling=flags.geotiff_tiling,
         )
         _mkdir_cmds = " && \\\n".join(f"mkdir -p {d}" for d in sorted(_dirs))
 
@@ -1463,130 +1813,33 @@ EOF"""
                 template=setup_template,
             )
 
-            if not parallel_cfg.enabled:
-                _create_serial_dag(
-                    recipe_config,
-                    config_task,
-                    run_viz_serial_template=run_viz_serial_template,
+            if flags.geotiff_tiling:
+                # GeoTIFF tiling, everything in one worker (see the notes
+                # above `run_geotiff_viz_serial`); `parallel` doesn't change
+                # the shape here yet.
+                _create_single_worker_dag(
+                    recipe_config=recipe_config,
+                    config_task=config_task,
+                    worker_template=geotiff_serial_template,
+                )
+            elif not parallel_cfg.enabled:
+                # Vector pipeline, everything in one worker.
+                _create_single_worker_dag(
+                    recipe_config=recipe_config,
+                    config_task=config_task,
+                    worker_template=vector_serial_template,
                 )
             else:
-                current_deps: list[WorkflowTask] = [config_task]
-                pvc_listing_task: WorkflowTask | None = None
-
-                if enable_stager:
-                    current_deps = _create_stage_task(
-                        recipe_config=recipe_config,
-                        parallel_cfg=parallel_cfg,
-                        deps=current_deps,
-                        stage_template=stage_template,
-                    )
-                else:
-                    pvc_listing_task = _create_pvc_listing_task(
-                        recipe_config=recipe_config,
-                        partition_size=partition_size,
-                        deps=current_deps,
-                    )
-
-                staged_tiles_source_tasks: list[WorkflowTask] = []
-                staged_tiles_with_param: Any | None = None
-                staged_tiles_manifest_argument: str | None = "{{item}}"
-                staged_tiles_manifest_path_argument: str | None = None
-                if pvc_listing_task is not None:
-                    staged_tiles_source_tasks = [pvc_listing_task]
-                    staged_tiles_with_param = pvc_listing_task.get_parameter(
-                        "partitions"
-                    )
-                    staged_tiles_manifest_argument = None
-                    staged_tiles_manifest_path_argument = partition_manifest_path_arg(
-                        recipe_config.id, "pvc-inputs"
-                    )
-                if (
-                    enable_raster or enable_3dtiles
-                ) and staged_tiles_with_param is None:
-                    # Without a stager, PVC manifests can directly seed raster and
-                    # 3D tile work. URL/DataONE inputs still require discovery from
-                    # staged workflow output.
-                    staged_tiles_discovery_task = _create_staged_tiles_discovery(
-                        recipe_config=recipe_config,
-                        partition_size=partition_size,
-                        deps=current_deps,
-                    )
-                    staged_tiles_source_tasks = [staged_tiles_discovery_task]
-                    staged_tiles_with_param = staged_tiles_discovery_task.get_result_as(
-                        "result"
-                    )
-                    staged_tiles_manifest_argument = None
-                    staged_tiles_manifest_path_argument = partition_manifest_path_arg(
-                        recipe_config.id, "staged-tiles"
-                    )
-
-                rasterize_task = None
-                if enable_raster and staged_tiles_with_param is not None:
-                    rasterize_task = _create_rasterize_task(
-                        recipe_config=recipe_config,
-                        staged_tiles_with_param=staged_tiles_with_param,
-                        deps=staged_tiles_source_tasks,
-                        staged_tiles_manifest_argument=staged_tiles_manifest_argument,
-                        staged_tiles_manifest_path_argument=staged_tiles_manifest_path_argument,
-                        rasterize_template=rasterize_template,
-                    )
-
-                # Stage 5 uses the same staged vector manifest as rasterization,
-                # so attach it next to Step 1 discovery instead of as a separate
-                # tail block.
-                if enable_3dtiles and staged_tiles_with_param is not None:
-                    _create_3dtile_task(
-                        recipe_config=recipe_config,
-                        staged_tiles_with_param=staged_tiles_with_param,
-                        deps=staged_tiles_source_tasks,
-                        staged_tiles_manifest_argument=staged_tiles_manifest_argument,
-                        staged_tiles_manifest_path_argument=staged_tiles_manifest_path_argument,
-                        threedtile_template=threedtile_template,
-                    )
-
-                final_composite_task = None
-                # PVC geotiff inputs can seed web tile generation directly.
-                # Parent-raster discovery still expects workflow-local geotiffs,
-                # so do not put that discovery in front of direct PVC web tiles.
-                can_create_raster_parents = not (
-                    pvc_listing_task is not None and not enable_raster
+                # Vector pipeline, fanned out across step workers.
+                _create_vector_parallel_dag(
+                    recipe_config=recipe_config,
+                    config_task=config_task,
+                    flags=flags,
+                    parallel_cfg=parallel_cfg,
+                    partition_size=partition_size,
+                    composite_z_levels=composite_z_levels,
+                    templates=vector_parallel_templates,
                 )
-                if enable_raster_parents and can_create_raster_parents:
-                    final_composite_task = _create_composite_tasks(
-                        recipe_config=recipe_config,
-                        partition_size=partition_size,
-                        composite_z_levels=composite_z_levels,
-                        deps=current_deps,
-                        rasterize_task=rasterize_task,
-                        staged_tiles_discovery_task=staged_tiles_source_tasks[0]
-                        if staged_tiles_source_tasks
-                        else None,
-                    )
-
-                if enable_web_tiles:
-                    raster_anchor = final_composite_task or rasterize_task
-                    geotiff_with_param = (
-                        pvc_listing_task.get_parameter("partitions")
-                        if pvc_listing_task is not None and raster_anchor is None
-                        else None
-                    )
-                    geotiff_manifest_argument: str | None = "{{item}}"
-                    geotiff_manifest_path_argument: str | None = None
-                    if geotiff_with_param is not None:
-                        geotiff_manifest_argument = None
-                        geotiff_manifest_path_argument = partition_manifest_path_arg(
-                            recipe_config.id, "pvc-inputs"
-                        )
-                    _create_web_tile_tasks(
-                        recipe_config=recipe_config,
-                        partition_size=partition_size,
-                        deps=current_deps,
-                        raster_anchor=raster_anchor,
-                        geotiff_with_param=geotiff_with_param,
-                        geotiff_manifest_argument=geotiff_manifest_argument,
-                        geotiff_manifest_path_argument=geotiff_manifest_path_argument,
-                        web_tile_template=web_tile_template,
-                    )
 
         workflow_name: str = submit_workflow(w)
     return workflow_name
