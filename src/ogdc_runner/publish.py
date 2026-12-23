@@ -13,8 +13,10 @@ from botocore.exceptions import ClientError
 from hera.workflows import (
     Artifact,
     Container,
+    Env,
     NoneArchiveStrategy,
     Parameter,
+    SecretEnv,
     Steps,
     models,
 )
@@ -27,12 +29,23 @@ from ogdc_runner.argo import (
     submit_workflow,
     wait_for_workflow_completion,
 )
+from ogdc_runner.constants import (
+    DATAONE_CN_BASE_URL,
+    DATAONE_MN_BASE_URL,
+    DATAONE_SOURCE_MN_BASE_URL,
+    DATAONE_SOURCE_VIEW_URL,
+    DATAONE_TOKEN_SECRET_KEY,
+    DATAONE_TOKEN_SECRET_NAME,
+)
 from ogdc_runner.exceptions import (
+    OgdcInvalidRecipeConfig,
     OgdcMissingEnvvar,
     OgdcOutputDataRetrievalError,
     OgdcWorkflowExecutionError,
 )
 from ogdc_runner.models.recipe_config import (
+    DataOneInput,
+    DataOnePublishMode,
     DataOneRecipeOutput,
     PvcRecipeOutput,
     RecipeConfig,
@@ -105,10 +118,60 @@ def _publish_template_for_dataone(
     *,
     recipe_config: RecipeConfig,
 ) -> Container:
-    """Creates a container template that will zip final output data and store
-    the output as an artifact in dataone."""
-    err = "Publishing recipe outputs to DataONE is not implemented."
-    raise NotImplementedError(err)
+    """Creates a container template that publishes final output data to DataONE.
+
+    Depending on the output's `mode`, the outputs become a new dataset derived
+    from the recipe's DataONE input, or a new version of an existing dataset.
+
+    The DataONE token is read from the Kubernetes secret named by
+    `DATAONE_TOKEN_SECRET_NAME`. Node URLs come from the `DATAONE_*` envvars
+    where the workflow is built, and default to the test Arctic Data Center.
+    """
+    output = recipe_config.output
+    if not isinstance(output, DataOneRecipeOutput):
+        err_msg = f"Expected a DataONE output, got {type(output)}"
+        raise TypeError(err_msg)
+
+    dataone_inputs = [
+        param for param in recipe_config.input.params if isinstance(param, DataOneInput)
+    ]
+    if output.mode == DataOnePublishMode.NEW and len(dataone_inputs) > 1:
+        err_msg = (
+            "A new DataONE dataset can cite one source dataset, but recipe "
+            f"'{recipe_config.name}' has {len(dataone_inputs)} DataONE inputs."
+        )
+        raise OgdcInvalidRecipeConfig(err_msg)
+
+    args = [
+        "--config",
+        output.model_dump_json(),
+        "--recipe-name",
+        recipe_config.name,
+        "--input-dir",
+        "/input_dir/",
+    ]
+    for param in dataone_inputs:
+        args += ["--source-dataset", param.dataset_identifier]
+        for obj in param.resolved_objects:
+            args += ["--input-pid", obj["identifier"]]
+
+    return Container(
+        name="publish-data-",
+        command=[".venv/bin/python", "-m", "ogdc_runner.dataone.publish_step"],
+        args=args,
+        inputs=[Artifact(name="input-dir", path="/input_dir/")],
+        env=[
+            SecretEnv(
+                name="DATAONE_AUTH_TOKEN",
+                secret_name=DATAONE_TOKEN_SECRET_NAME,
+                secret_key=DATAONE_TOKEN_SECRET_KEY,
+            ),
+            Env(name="DATAONE_MN_BASE_URL", value=DATAONE_MN_BASE_URL),
+            Env(name="DATAONE_CN_BASE_URL", value=DATAONE_CN_BASE_URL),
+            Env(name="DATAONE_SOURCE_MN_BASE_URL", value=DATAONE_SOURCE_MN_BASE_URL),
+            Env(name="DATAONE_SOURCE_VIEW_URL", value=DATAONE_SOURCE_VIEW_URL),
+        ],
+    )
 
 
 def make_publish_template(
@@ -259,7 +322,16 @@ def check_for_existing_published_data(
             f"Assuming temporary data are not published for '{recipe_config.name}'"
         )
         return False
-    err_msg = "Checking publication status of {recipe_config.output.type} output type is not supported."
+    if recipe_config.output.type == "dataone":
+        # Publishing to DataONE never overwrites: `update` mode adds a new
+        # version, and `new` mode creates another dataset on each run.
+        # TODO: detect a dataset already published by an earlier run of a
+        # `new` mode recipe, so re-running doesn't create duplicates.
+        logger.warning(
+            f"Assuming DataONE data are not published for '{recipe_config.name}'"
+        )
+        return False
+    err_msg = f"Checking publication status of {recipe_config.output.type} output type is not supported."  # type: ignore[unreachable]
     raise NotImplementedError(err_msg)
 
 
@@ -279,6 +351,13 @@ def data_already_published(
     otherwise `False`.
     """
     if overwrite:
+        if isinstance(recipe_config.output, DataOneRecipeOutput):
+            logger.warning(
+                f"Skipping overwrite cleanup for DataONE output recipe "
+                f"'{recipe_config.name}': published DataONE data are never removed."
+            )
+            return False
+
         if isinstance(recipe_config.output, TemporaryRecipeOutput):
             logger.warning(
                 f"Skipping overwrite cleanup for temporary output recipe '{recipe_config.name}'."

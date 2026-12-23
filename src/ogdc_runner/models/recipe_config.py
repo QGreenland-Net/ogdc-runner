@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from enum import StrEnum
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Self, TypeAlias
@@ -262,14 +263,73 @@ class RecipeOutput(OgdcBaseModel):
     type: Literal["dataone", "temporary", "pvc"]
 
 
+ORCID_PATTERN = r"^https://orcid\.org/\d{4}-\d{4}-\d{4}-\d{3}[\dX]$"
+
+
+class DataOneCreator(OgdcBaseModel):
+    """A person credited as a creator of a new DataONE dataset."""
+
+    given_name: str
+    sur_name: str
+    orcid: str | None = Field(default=None, pattern=ORCID_PATTERN)
+    email: str | None = None
+
+
+class DataOnePublishMode(StrEnum):
+    """How a DataONE output is published."""
+
+    NEW = "new"
+    UPDATE = "update"
+
+
 class DataOneRecipeOutput(RecipeOutput):
     """DataONE output configuration.
 
-    Recipe outputs will be published to a DataONE dataset.
+    Recipe outputs will be published to a DataONE dataset. Either as a new version
+    of an existing dataset (update) or as a new datasate dervide from a DataONE input (new).
     """
 
     type: Literal["dataone"] = "dataone"
-    dataone_id: str = "TODO"
+    mode: DataOnePublishMode = DataOnePublishMode.UPDATE
+
+    # mode: update
+    dataone_id: str | None = Field(
+        default=None,
+        description="Resource map PID of the dataset to add a new version to.",
+    )
+
+    # mode: new
+    title: str | None = None
+    abstract: str | None = None
+    creators: list[DataOneCreator] = Field(
+        default_factory=list,
+        # TODO: figure out what the credit should be.
+        description="If empty, the dataset is credited to QGreenland-Net",
+    )
+    keywords: list[str] = Field(default_factory=lambda: ["QGreendland-Net"])
+
+    # both modes
+    public: bool = False
+
+    @model_validator(mode="after")
+    def validate_mode_fields(self) -> DataOneRecipeOutput:
+        if self.mode == "update":
+            if not self.dataone_id:
+                error_msg = "`dataone_id` is required when mode is update"
+                raise ValueError(error_msg)
+            new_only = [f for f in ("title", "abstract") if getattr(self, f)]
+            if new_only:
+                error_msg = f"{new_only} only apply when mode is new"
+                raise ValueError(error_msg)
+        if self.mode == "new":
+            if self.dataone_id:
+                error_msg = "`dataone_id` only applies when mode is update"
+                raise ValueError(error_msg)
+            missing = [f for f in ("title", "abstract") if not getattr(self, f)]
+            if missing:
+                error_msg = f"{missing} only apply when mode is new"
+                raise ValueError(error_msg)
+        return self
 
 
 class TemporaryRecipeOutput(RecipeOutput):

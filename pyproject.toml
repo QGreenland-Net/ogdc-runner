@@ -42,6 +42,8 @@ dependencies = [
   "psycopg[binary]",
   # d1_python package
   "dataone.libclient>=3.5.0",
+  "lxml",
+  "rdflib",
   # s3 API
   "boto3 >=1.42",
   "itsdangerous>=2.2.0",
@@ -59,6 +61,7 @@ test = [
   "types-pyyaml",
   "types-requests",
   "nox",
+  "lxml-stubs",
 ]
 dev = [
   "ogdc-runner[test]"
@@ -229,6 +232,8 @@ isort.required-imports = ["from __future__ import annotations"]
 # Uncomment if using a _compat.typing backport
 # typing-modules = ["ogdc_runner._compat.typing"]
 
+[tool.codespell]
+ignore-words-list = "ore"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["T20"]
