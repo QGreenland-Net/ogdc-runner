@@ -48,7 +48,7 @@ log = logging.getLogger(__name__)
 # objects are `Any` to mypy. These aliases just document what's expected.
 D1Client = Any  # d1_client.mnclient_2_0.MemberNodeClient_2_0, or a test fake
 SysMeta = Any  # d1_common.types.dataoneTypes_v2_0.SystemMetadata
-Element = etree._Element
+_Element = etree._Element
 MakeSysMeta = Callable[[str, str, bytes, str | None], SysMeta]
 
 PROV = rdflib.Namespace("http://www.w3.org/ns/prov#")
@@ -151,7 +151,7 @@ def make_client(base_url: str, token: str | None = None) -> D1Client:
     return d1_client.mnclient_2_0.MemberNodeClient_2_0(base_url, headers=headers)
 
 
-def _sub(parent: Element, tag: str, text: object = None, **attrib: str) -> Element:
+def _sub(parent: _Element, tag: str, text: object = None, **attrib: str) -> _Element:
     el = etree.SubElement(parent, tag, attrib)
     if text is not None:
         el.text = str(text)
@@ -159,7 +159,7 @@ def _sub(parent: Element, tag: str, text: object = None, **attrib: str) -> Eleme
 
 
 def _insert_before(
-    parent: Element, new_el: Element, before_tags: Sequence[str]
+    parent: _Element, new_el: _Element, before_tags: Sequence[str]
 ) -> None:
     # iterchildren(etree.Element) skips comments and processing instructions,
     # whose .tag isn't a string (lxml's stubs claim it always is).
@@ -170,7 +170,7 @@ def _insert_before(
     parent.append(new_el)
 
 
-def _to_bytes(root: Element, *, pretty_print: bool = False) -> bytes:
+def _to_bytes(root: _Element, *, pretty_print: bool = False) -> bytes:
     return etree.tostring(
         root, xml_declaration=True, encoding="UTF-8", pretty_print=pretty_print
     )
@@ -296,7 +296,7 @@ def _other_entity(
     format_id: str,
     cn_base_url: str,
     description: str | None = None,
-) -> Element:
+) -> _Element:
     ent = etree.Element(
         "otherEntity", {"id": pid.replace(":", "-"), "scope": "document"}
     )
@@ -323,7 +323,7 @@ def _other_entity(
     return ent
 
 
-def _party(tag: str, p: Person | None) -> Element:
+def _party(tag: str, p: Person | None) -> _Element:
     """A creator/contact element: a person, or the QGreenland-Net org if None."""
     el = etree.Element(tag)
     if p is None:
@@ -341,7 +341,7 @@ def _party(tag: str, p: Person | None) -> Element:
 
 def _method_step(
     text: str, source_eml: bytes | None = None, source_url: str | None = None
-) -> Element:
+) -> _Element:
     """A <methodStep>; with source_eml, adds a <dataSource> citing that dataset."""
     step = etree.Element("methodStep")
     _sub(_sub(step, "description"), "para", text)
@@ -363,7 +363,7 @@ def _method_step(
     return step
 
 
-def _add_methods_step(dataset: Element, step: Element) -> None:
+def _add_methods_step(dataset: _Element, step: _Element) -> None:
     methods = dataset.find("methods")
     if methods is None:
         methods = etree.Element("methods")
@@ -371,7 +371,7 @@ def _add_methods_step(dataset: Element, step: Element) -> None:
     _insert_before(methods, step, ("sampling", "qualityControl"))
 
 
-def _bbox_coverage(bbox: BoundingBox) -> Element:
+def _bbox_coverage(bbox: BoundingBox) -> _Element:
     cov = etree.Element("coverage")
     geo = _sub(cov, "geographicCoverage")
     _sub(geo, "geographicDescription", bbox.description)
@@ -383,15 +383,15 @@ def _bbox_coverage(bbox: BoundingBox) -> Element:
     return cov
 
 
-def build_new_eml(
+def _build_new_eml(
     pid: str,
     *,
     title: str,
     abstract: str,
     creators: Sequence[Person],
     contact: Person | None,
-    entities: Iterable[Element],
-    method_step: Element,
+    entities: Iterable[_Element],
+    method_step: _Element,
     license_text: str = CC_BY,
     bbox: BoundingBox | None = None,
     keywords: Sequence[str] | None = None,
@@ -423,11 +423,11 @@ def build_new_eml(
     return _to_bytes(root, pretty_print=True)
 
 
-def update_eml(
+def _update_eml(
     eml_bytes: bytes,
     new_eml_pid: str,
-    entities: Iterable[Element],
-    method_step: Element | None = None,
+    entities: Iterable[_Element],
+    method_step: _Element | None = None,
 ) -> bytes:
     root = etree.fromstring(eml_bytes)
     root.set("packageId", new_eml_pid)  # ADC keeps packageId == EML pid
@@ -489,9 +489,9 @@ def _upload(
     make_sysmeta: MakeSysMeta,
     cn_base_url: str,
     description: str | None,
-) -> tuple[dict[str, str], list[Element]]:
+) -> tuple[dict[str, str], list[_Element]]:
     pids: dict[str, str] = {}
-    entities: list[Element] = []
+    entities: list[_Element] = []
     for path in map(pathlib.Path, paths):
         content, pid, fmt = path.read_bytes(), new_pid(), format_id_for(path)
         log.info("create %s (%s, %d bytes) -> %s", path.name, fmt, len(content), pid)
@@ -593,7 +593,7 @@ def publish_new_dataset(
     )
 
     eml_pid = new_pid()
-    eml = build_new_eml(
+    eml = _build_new_eml(
         eml_pid,
         title=title,
         abstract=abstract,
@@ -684,7 +684,7 @@ def publish_new_version(
 
     new_eml_pid = new_pid()
     step = _method_step(methods_text) if methods_text else None
-    new_eml = update_eml(pkg.eml_bytes, new_eml_pid, entities, step)
+    new_eml = _update_eml(pkg.eml_bytes, new_eml_pid, entities, step)
     sm = _sysmeta_like(
         eml_sm,
         new_eml_pid,

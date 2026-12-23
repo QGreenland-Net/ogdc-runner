@@ -132,12 +132,12 @@ def _derived_from(ore: Any, pid: str) -> set[str]:
     }
 
 
-def _children(el: publish.Element | None) -> list[str]:
+def _children(el: publish._Element | None) -> list[str]:
     assert el is not None
     return [etree.QName(c).localname for c in el.iterchildren(etree.Element)]
 
 
-def _dataset(eml: bytes) -> publish.Element:
+def _dataset(eml: bytes) -> publish._Element:
     ds = etree.fromstring(eml).find("dataset")
     assert ds is not None
     return ds
@@ -333,7 +333,7 @@ def test_subject_from_token() -> None:
 
 def test_eml_without_dataset_fails() -> None:
     with pytest.raises(ValueError, match="no <dataset> element"):
-        publish.update_eml(b"<eml/>", "urn:uuid:x", [])
+        publish._update_eml(b"<eml/>", "urn:uuid:x", [])
 
 
 def test_group_access_stays_private(tmp_path: pathlib.Path) -> None:

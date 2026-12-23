@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from enum import StrEnum
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Self, TypeAlias
@@ -274,6 +275,13 @@ class DataOneCreator(OgdcBaseModel):
     email: str | None = None
 
 
+class DataOnePublishMode(StrEnum):
+    """How a DataONE output is published."""
+
+    NEW = "new"
+    UPDATE = "update"
+
+
 class DataOneRecipeOutput(RecipeOutput):
     """DataONE output configuration.
 
@@ -282,7 +290,7 @@ class DataOneRecipeOutput(RecipeOutput):
     """
 
     type: Literal["dataone"] = "dataone"
-    mode: Literal["new", "update"] = "update"
+    mode: DataOnePublishMode = DataOnePublishMode.UPDATE
 
     # mode: update
     dataone_id: str | None = Field(
