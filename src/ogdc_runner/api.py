@@ -26,12 +26,18 @@ def submit_ogdc_recipe(
     Returns the name of the OGDC recipe submitted to Argo.
     """
     # Check if the user-submitted workflow has already been published
-    if data_already_published(
+    if published_output := data_already_published(
         recipe_config=recipe_config,
         overwrite=overwrite,
         order_id=order_id,
     ):
-        err_msg = f"Data for recipe {recipe_config.id} have already been published."
+        err_msg = f"Data for recipe {recipe_config.id} have already been published"
+        if published_output.order_id:
+            err_msg += f" via order {published_output.order_id}"
+
+        if published_output.expires_at:
+            err_msg += f" (expires at approximately {published_output.expires_at} UTC)"
+
         raise OgdcDataAlreadyPublished(err_msg)
 
     # Check if the recipe is a visualization workflow

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import uuid
 from typing import cast
 
 import pytest
 from sqlmodel import Session
 
-from ogdc_runner.exceptions import OgdcOrderNotFound, OgdcRecipeStagingError
+from ogdc_runner.exceptions import (
+    OgdcOrderNotFound,
+    OgdcRecipeStagingError,
+)
 from ogdc_runner.service.auth_routes import _submit_recipe
 from ogdc_runner.service.orders import (
     ALLOWED_STATUS_TRANSITIONS,
@@ -41,13 +45,16 @@ def test_create_order_and_update_order_status(
     )
 
 
-def _create_order_with_status(session: Session, order_status: OrderStatus) -> OrderId:
-    order_id = "test-order-id"
+def _create_order_with_status(
+    session: Session, order_status: OrderStatus, **order_kwargs
+) -> OrderId:
+    order_id = str(uuid.uuid4())
     session.add(
         Order(
             id=order_id,
             status=order_status,
             recipe_location="/test/location",
+            **order_kwargs,
         )
     )
     session.commit()
